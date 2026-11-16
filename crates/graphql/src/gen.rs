@@ -12241,6 +12241,9 @@ pub struct CategoryInput {
     #[graphql(name = "privateMetadata")]
     pub private_metadata: Option<Vec<crate::common::MetadataInput>>,
 
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
+
 }
 
 
@@ -12353,6 +12356,9 @@ pub struct ChannelListingUpdateInput {
 
     #[graphql(name = "preorderThreshold")]
     pub preorder_threshold: Option<i32>,
+
+    #[graphql(name = "isAvailableForPurchase")]
+    pub is_available_for_purchase: Option<bool>,
 
 }
 
@@ -12654,6 +12660,9 @@ pub struct CollectionCreateInput {
     #[graphql(name = "products")]
     pub products: Option<Vec<ID>>,
 
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
+
 }
 
 
@@ -12715,6 +12724,9 @@ pub struct CollectionInput {
 
     #[graphql(name = "privateMetadata")]
     pub private_metadata: Option<Vec<crate::common::MetadataInput>>,
+
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
 
 }
 
@@ -16417,6 +16429,9 @@ pub struct ProductVariantChannelListingAddInput {
     #[graphql(name = "preorderThreshold")]
     pub preorder_threshold: Option<i32>,
 
+    #[graphql(name = "isAvailableForPurchase")]
+    pub is_available_for_purchase: Option<bool>,
+
 }
 
 
@@ -18498,6 +18513,9 @@ pub struct App {
     #[graphql(name = "brand")]
     pub brand: Option<crate::apps::GqlAppBrand>,
 
+    #[graphql(name = "deprecationReason")]
+    pub deprecation_reason: Option<String>,
+
 }
 
 
@@ -20075,6 +20093,9 @@ pub struct Category {
     #[graphql(name = "updatedAt")]
     pub updated_at: Option<DateTime<Utc>>,
 
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
+
 }
 
 
@@ -20594,6 +20615,9 @@ pub struct Collection {
 
     #[graphql(name = "channelListings")]
     pub channel_listings: Vec<CollectionChannelListing>,
+
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
 
 }
 
@@ -25640,6 +25664,12 @@ pub struct ProductVariantChannelListing {
 
     #[graphql(name = "costPrice")]
     pub cost_price: Option<crate::common::Money>,
+
+    #[graphql(name = "priorPrice")]
+    pub prior_price: Option<crate::common::Money>,
+
+    #[graphql(name = "isAvailableForPurchase")]
+    pub is_available_for_purchase: Option<bool>,
 
 }
 

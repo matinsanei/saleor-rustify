@@ -1021,18 +1021,19 @@ impl CatalogQuery {
         }))
     }
 
-    /// Saleor `category(id, slug)`.
+    /// Saleor `category(id, slug, externalReference)`.
     async fn category(
         &self,
         ctx: &Context<'_>,
         id: Option<ID>,
         slug: Option<String>,
+        #[graphql(name = "externalReference")] external_reference: Option<String>,
     ) -> Result<Option<gen::Category>> {
         let g = ctx.data::<GqlContext>()?;
         let db = g.db()?;
         use saleor_rustify_db::entities::product_category::{Column as CatCol, Entity as Cat};
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-        let row: Option<(i32, String, String, Option<String>, Option<String>, i32)> =
+        let row: Option<(i32, String, String, Option<String>, Option<String>, i32, Option<String>)> =
             if let Some(i) = id {
                 match saleor_rustify_db::catalog::parse_gid(&i.0) {
                     Some(n) => Cat::find_by_id(n)
@@ -1043,6 +1044,7 @@ impl CatalogQuery {
                         .column(CatCol::SeoTitle)
                         .column(CatCol::SeoDescription)
                         .column(CatCol::Level)
+                        .column(CatCol::ExternalReference)
                         .into_tuple()
                         .one(db)
                         .await
@@ -1058,7 +1060,23 @@ impl CatalogQuery {
                     .column(CatCol::SeoTitle)
                     .column(CatCol::SeoDescription)
                     .column(CatCol::Level)
+                    .column(CatCol::ExternalReference)
                     .filter(CatCol::Slug.eq(s))
+                    .into_tuple()
+                    .one(db)
+                    .await
+                    .map_err(|e| Error::new(e.to_string()))?
+            } else if let Some(ext) = external_reference {
+                Cat::find()
+                    .select_only()
+                    .column(CatCol::Id)
+                    .column(CatCol::Name)
+                    .column(CatCol::Slug)
+                    .column(CatCol::SeoTitle)
+                    .column(CatCol::SeoDescription)
+                    .column(CatCol::Level)
+                    .column(CatCol::ExternalReference)
+                    .filter(CatCol::ExternalReference.eq(ext))
                     .into_tuple()
                     .one(db)
                     .await
@@ -1067,7 +1085,7 @@ impl CatalogQuery {
                 None
             };
         Ok(
-            row.map(|(cid, name, cslug, seo_t, seo_d, level)| gen::Category {
+            row.map(|(cid, name, cslug, seo_t, seo_d, level, ext_ref)| gen::Category {
                 id: Some(ID(crate::common::gid("Category", cid))),
                 private_metadata: vec![],
                 metadata: vec![],
@@ -1079,22 +1097,24 @@ impl CatalogQuery {
                 parent: None,
                 level: Some(level),
                 updated_at: None,
+                external_reference: ext_ref,
             }),
         )
     }
 
-    /// Saleor `collection(id, slug)`.
+    /// Saleor `collection(id, slug, externalReference)`.
     async fn collection(
         &self,
         ctx: &Context<'_>,
         id: Option<ID>,
         slug: Option<String>,
+        #[graphql(name = "externalReference")] external_reference: Option<String>,
     ) -> Result<Option<gen::Collection>> {
         let g = ctx.data::<GqlContext>()?;
         let db = g.db()?;
         use saleor_rustify_db::entities::product_collection::{Column as ColCol, Entity as Col};
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-        let row: Option<(i32, String, String, Option<String>, Option<String>)> = if let Some(i) = id
+        let row: Option<(i32, String, String, Option<String>, Option<String>, Option<String>)> = if let Some(i) = id
         {
             match saleor_rustify_db::catalog::parse_gid(&i.0) {
                 Some(n) => Col::find_by_id(n)
@@ -1104,6 +1124,7 @@ impl CatalogQuery {
                     .column(ColCol::Slug)
                     .column(ColCol::SeoTitle)
                     .column(ColCol::SeoDescription)
+                    .column(ColCol::ExternalReference)
                     .into_tuple()
                     .one(db)
                     .await
@@ -1118,7 +1139,22 @@ impl CatalogQuery {
                 .column(ColCol::Slug)
                 .column(ColCol::SeoTitle)
                 .column(ColCol::SeoDescription)
+                .column(ColCol::ExternalReference)
                 .filter(ColCol::Slug.eq(s))
+                .into_tuple()
+                .one(db)
+                .await
+                .map_err(|e| Error::new(e.to_string()))?
+        } else if let Some(ext) = external_reference {
+            Col::find()
+                .select_only()
+                .column(ColCol::Id)
+                .column(ColCol::Name)
+                .column(ColCol::Slug)
+                .column(ColCol::SeoTitle)
+                .column(ColCol::SeoDescription)
+                .column(ColCol::ExternalReference)
+                .filter(ColCol::ExternalReference.eq(ext))
                 .into_tuple()
                 .one(db)
                 .await
@@ -1126,7 +1162,7 @@ impl CatalogQuery {
         } else {
             None
         };
-        Ok(row.map(|(cid, name, cslug, seo_t, seo_d)| gen::Collection {
+        Ok(row.map(|(cid, name, cslug, seo_t, seo_d, ext_ref)| gen::Collection {
             id: Some(ID(crate::common::gid("Collection", cid))),
             private_metadata: vec![],
             metadata: vec![],
@@ -1136,6 +1172,7 @@ impl CatalogQuery {
             description: None,
             slug: Some(cslug),
             channel_listings: vec![],
+            external_reference: ext_ref,
         }))
     }
 }
@@ -1164,6 +1201,8 @@ pub(crate) struct VariantBatches {
             Option<rust_decimal::Decimal>,
             Option<rust_decimal::Decimal>,
             String,
+            Option<rust_decimal::Decimal>,
+            bool,
         )>,
     >,
     channels: std::collections::HashMap<i32, gen::Channel>,
@@ -1222,7 +1261,7 @@ pub(crate) async fn load_variant_batches(
         }
     }
     let mut chan_ids: HashSet<i32> = HashSet::new();
-    for r in q(format!("SELECT id, variant_id, channel_id, price_amount, cost_price_amount, currency FROM product_productvariantchannellisting WHERE variant_id IN ({in_list})"), params.clone())
+    for r in q(format!("SELECT id, variant_id, channel_id, price_amount, cost_price_amount, currency, prior_price_amount, is_available_for_purchase FROM product_productvariantchannellisting WHERE variant_id IN ({in_list})"), params.clone())
         .await.map_err(|e| Error::new(e.to_string()))? {
         if let (Ok(lid), Ok(vid), Ok(ch)) = (r.try_get::<i32>("", "id"), r.try_get::<i32>("", "variant_id"), r.try_get::<i32>("", "channel_id")) {
             chan_ids.insert(ch);
@@ -1230,7 +1269,10 @@ pub(crate) async fn load_variant_batches(
                 lid, ch,
                 r.try_get::<Option<rust_decimal::Decimal>>("", "price_amount").ok().flatten(),
                 r.try_get::<Option<rust_decimal::Decimal>>("", "cost_price_amount").ok().flatten(),
-                r.try_get::<String>("", "currency").unwrap_or_else(|_| "USD".into())));
+                r.try_get::<String>("", "currency").unwrap_or_else(|_| "USD".into()),
+                r.try_get::<Option<rust_decimal::Decimal>>("", "prior_price_amount").ok().flatten(),
+                r.try_get::<bool>("", "is_available_for_purchase").unwrap_or(true),
+            ));
         }
     }
     if !chan_ids.is_empty() {
@@ -1392,11 +1434,13 @@ pub(crate) fn build_variant(
         .unwrap_or_default()
         .into_iter()
         .map(
-            |(lid, ch, price, cost, cur)| gen::ProductVariantChannelListing {
+            |(lid, ch, price, cost, cur, prior_price, is_avail)| gen::ProductVariantChannelListing {
                 id: Some(ID(crate::common::gid("ProductVariantChannelListing", lid))),
                 channel: m.channels.get(&ch).cloned(),
                 price: price.map(|p| money(p, cur.clone())),
                 cost_price: cost.map(|c| money(c, cur.clone())),
+                prior_price: prior_price.map(|p| money(p, cur.clone())),
+                is_available_for_purchase: Some(is_avail),
             },
         )
         .collect();
@@ -1711,7 +1755,7 @@ async fn assemble_list_products(
             for v in &p.variants {
                 if let Ok(vid) = v.id.parse::<i32>() {
                     if let Some(ls) = vb.vlist.get(&vid) {
-                        for (_, ch, price, _, cur) in ls {
+                        for (_, ch, price, _, cur, _, _) in ls {
                             if let Some(pr) = price {
                                 ranges
                                     .entry((pid, *ch))
@@ -1873,6 +1917,7 @@ async fn assemble_list_products(
                         parent: None,
                         level: None,
                         updated_at: None,
+                        external_reference: None,
                     }),
                 created: None,
                 updated_at: updated,
@@ -4110,7 +4155,7 @@ impl CatalogWriteMutation {
             let prior: Option<rust_decimal::Decimal> =
                 l.prior_price.as_ref().and_then(|c| c.0.parse().ok());
             if let Err(e) = saleor_rustify_db::catalog_writes::upsert_variant_listing(
-                db, vid, ch, price, cost, prior,
+                db, vid, ch, price, cost, prior, l.is_available_for_purchase,
             )
             .await
             {
@@ -4233,6 +4278,7 @@ impl CatalogWriteMutation {
             &slug,
             input.description.as_ref().map(|d| d.0.as_str()),
             pid,
+            input.external_reference.as_deref(),
         )
         .await
         {
@@ -4272,6 +4318,7 @@ impl CatalogWriteMutation {
             description: input.description.clone().map(|d| d.0.clone()),
             seo_title: input.seo.clone().and_then(|s| s.title),
             seo_description: input.seo.clone().and_then(|s| s.description),
+            external_reference: input.external_reference.clone(),
         };
         match saleor_rustify_db::catalog_writes::update_category(db, cid, &patch).await {
             Ok(()) => Ok(gen::CategoryUpdate {
@@ -4337,6 +4384,7 @@ impl CatalogWriteMutation {
             input.description.as_ref().map(|d| d.0.as_str()),
             input.is_published.unwrap_or(false),
             &prods,
+            input.external_reference.as_deref(),
         )
         .await
         {
@@ -4380,6 +4428,7 @@ impl CatalogWriteMutation {
             // CollectionInput carries no products (dashboard manages
             // membership via collectionAdd/RemoveProducts).
             products: None,
+            external_reference: input.external_reference.clone(),
         };
         match saleor_rustify_db::catalog_writes::update_collection(db, cid, &patch).await {
             Ok(()) => Ok(gen::CollectionUpdate {
@@ -5547,7 +5596,7 @@ async fn apply_variant_sub(
                     let cost = c.cost_price.as_ref().and_then(|x| x.0.parse().ok());
                     let prior = c.prior_price.as_ref().and_then(|x| x.0.parse().ok());
                     if let Err(e) = saleor_rustify_db::catalog_writes::upsert_variant_listing(
-                        db, vid, ch, price, cost, prior,
+                        db, vid, ch, price, cost, prior, c.is_available_for_purchase,
                     )
                     .await
                     {
@@ -5583,7 +5632,7 @@ async fn apply_variant_sub(
                                         u.prior_price.as_ref().and_then(|x| x.0.parse().ok());
                                     if let Err(e) =
                                         saleor_rustify_db::catalog_writes::upsert_variant_listing(
-                                            db, vid, ch, price, cost, prior,
+                                            db, vid, ch, price, cost, prior, u.is_available_for_purchase,
                                         )
                                         .await
                                     {

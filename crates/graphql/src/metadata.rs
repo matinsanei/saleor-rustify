@@ -379,6 +379,7 @@ pub(crate) fn lit_category(
         parent: None,
         level: None,
         updated_at: None,
+        external_reference: None,
     }
 }
 
@@ -397,6 +398,7 @@ pub(crate) fn lit_collection(
         description: None,
         slug: None,
         channel_listings: vec![],
+        external_reference: None,
     }
 }
 
@@ -778,6 +780,7 @@ pub(crate) fn lit_app(
         access_token: None,
         author: None,
         brand: None,
+        deprecation_reason: None,
     }
 }
 

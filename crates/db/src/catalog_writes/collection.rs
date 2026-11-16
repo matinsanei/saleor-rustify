@@ -48,6 +48,7 @@ pub async fn create_collection(
     description: Option<&str>,
     is_published: bool,
     products: &[i32],
+    external_reference: Option<&str>,
 ) -> Result<i32> {
     if slug_taken(db, "product_collection", slug, None).await? {
         return Err(DbError::Catalog("slug already exists".into()));
@@ -59,9 +60,14 @@ pub async fn create_collection(
     let st = Statement::from_sql_and_values(
         sea_orm::DatabaseBackend::Postgres,
         "INSERT INTO product_collection \
-         (name, slug, description, background_image_alt, metadata, private_metadata) \
-         VALUES ($1, $2, $3::jsonb, '', '{}', '{}') RETURNING id",
-        [name.to_string().into(), slug.to_string().into(), desc_json.to_string().into()],
+         (name, slug, description, background_image_alt, metadata, private_metadata, external_reference) \
+         VALUES ($1, $2, $3::jsonb, '', '{}', '{}', $4) RETURNING id",
+        [
+            name.to_string().into(),
+            slug.to_string().into(),
+            desc_json.to_string().into(),
+            external_reference.map(str::to_string).into(),
+        ],
     );
     let row = txn.query_one(st).await.map_err(DbError::SeaOrm)?.ok_or_else(|| DbError::Catalog("collection insert failed".into()))?;
     let id: i32 = row.try_get("", "id").map_err(DbError::SeaOrm)?;
@@ -81,6 +87,7 @@ pub struct CollectionPatch {
     pub seo_title: Option<String>,
     pub seo_description: Option<String>,
     pub products: Option<Vec<i32>>,
+    pub external_reference: Option<String>,
 }
 
 pub async fn update_collection(db: &DatabaseConnection, id: i32, p: &CollectionPatch) -> Result<()> {
@@ -112,6 +119,9 @@ pub async fn update_collection(db: &DatabaseConnection, id: i32, p: &CollectionP
     }
     if let Some(v) = p.seo_description.as_deref() {
         push("seo_description", v.to_string().into());
+    }
+    if let Some(v) = p.external_reference.as_deref() {
+        push("external_reference", v.to_string().into());
     }
     if !sets.is_empty() {
         exec(&txn, &format!("UPDATE product_collection SET {} WHERE id = $1", sets.join(", ")), params).await?;

@@ -447,7 +447,7 @@ pub async fn create_bulk_product(db: &DatabaseConnection, p: &NewBulkProduct) ->
                 set_variant_stock(db, vid, *wid, *qty).await?;
             }
             for (ch, price, cost, prior) in &v.listings {
-                upsert_variant_listing(db, vid, *ch, *price, *cost, *prior).await?;
+                upsert_variant_listing(db, vid, *ch, *price, *cost, *prior, None).await?;
             }
         }
         Ok::<(), DbError>(())

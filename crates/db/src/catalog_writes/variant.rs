@@ -157,6 +157,7 @@ pub async fn upsert_variant_listing(
     price: Decimal,
     cost: Option<Decimal>,
     prior: Option<Decimal>,
+    is_available_for_purchase: Option<bool>,
 ) -> Result<()> {
     let txn = db.begin().await.map_err(DbError::SeaOrm)?;
     let sel = Statement::from_sql_and_values(
@@ -198,19 +199,23 @@ pub async fn upsert_variant_listing(
             if prior.is_some() {
                 push("prior_price_amount", prior.into());
             }
+            if let Some(avail) = is_available_for_purchase {
+                push("is_available_for_purchase", avail.into());
+            }
             // Keep the denormalized discounted price in step (promotions
             // recompute it async in Saleor; dashboard reads this column).
             push("discounted_price_amount", price.into());
             exec(&txn, &format!("UPDATE product_productvariantchannellisting SET {} WHERE id = $1", sets.join(", ")), params).await?;
         }
         None => {
+            let avail = is_available_for_purchase.unwrap_or(true);
             exec(
                 &txn,
                 "INSERT INTO product_productvariantchannellisting \
                  (variant_id, channel_id, currency, price_amount, cost_price_amount, \
-                  prior_price_amount, discounted_price_amount) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $4)",
-                vec![variant_id.into(), channel_id.into(), currency.into(), price.into(), cost.into(), prior.into()],
+                  prior_price_amount, discounted_price_amount, is_available_for_purchase) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $4, $7)",
+                vec![variant_id.into(), channel_id.into(), currency.into(), price.into(), cost.into(), prior.into(), avail.into()],
             )
             .await?;
         }

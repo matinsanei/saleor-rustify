@@ -341,6 +341,7 @@ struct AppRow {
     about_app: Option<String>,
     data_privacy_url: Option<String>,
     created_at: DateTime<Utc>,
+    deprecation_reason: Option<String>,
 }
 
 fn to_gql(a: &AppRow) -> gen::App {
@@ -366,6 +367,7 @@ fn to_gql(a: &AppRow) -> gen::App {
         access_token: None,
         author: None,
         brand: None,
+        deprecation_reason: a.deprecation_reason.clone(),
     }
 }
 
@@ -384,6 +386,7 @@ fn to_row(m: &saleor_rustify_db::entities::app_app::Model) -> AppRow {
         about_app: m.about_app.clone(),
         data_privacy_url: m.data_privacy_url.clone(),
         created_at: m.created_at.with_timezone(&Utc),
+        deprecation_reason: m.deprecation_reason.clone(),
     }
 }
 
@@ -592,6 +595,7 @@ async fn mini_app(db: &sea_orm::DatabaseConnection, aid: i32) -> Result<Option<g
         access_token: None,
         author: a.author.clone(),
         brand: None,
+        deprecation_reason: a.deprecation_reason.clone(),
     }))
 }
 
