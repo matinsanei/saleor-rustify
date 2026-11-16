@@ -91,9 +91,6 @@ async fn live_pct_variant(db: &DatabaseConnection) -> (i32, i32, Decimal, Decima
 
 #[tokio::test]
 async fn catalogue_rule_evaluates_on_real_variant() {
-    use saleor_rustify_db::entities::product_productvariant;
-    use sea_orm::{EntityTrait, QuerySelect};
-
     let db = db().await;
     let (ch_id, _) = catalog::channel_info(&db, "default-channel").await.unwrap();
     let (vid, pid, price, pct) = live_pct_variant(&db).await;

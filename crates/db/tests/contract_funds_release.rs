@@ -6,7 +6,7 @@
 
 use rust_decimal::Decimal;
 use saleor_rustify_db::{catalog, database_url, funds_release};
-use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 use uuid::Uuid;
 
 async fn db() -> DatabaseConnection {

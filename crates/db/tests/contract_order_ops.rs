@@ -150,7 +150,7 @@ async fn capture_refund_void_cycle() {
     let db = db().await;
     let (oid, _) = draft_with_line(&db).await;
     use saleor_rustify_db::entities::order_order;
-    use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+    use sea_orm::EntityTrait;
     // Authorize funds first via a manual transaction.
     let t = saleor_rustify_db::payments::create_transaction(
         &db,

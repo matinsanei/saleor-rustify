@@ -46,7 +46,7 @@ async fn lifecycle_end_to_end() {
 
     // 2. Past-end preorder variant clears flags.
     use saleor_rustify_db::entities::product_productvariant::{Column as VCol, Entity as VEnt};
-    use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
+    use sea_orm::QuerySelect;
     let vid: i32 = VEnt::find()
         .select_only()
         .column(VCol::Id)

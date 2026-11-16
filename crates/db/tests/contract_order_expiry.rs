@@ -20,7 +20,7 @@ async fn arm_channel(db: &DatabaseConnection, ch: i32) -> (Option<i32>, String) 
     use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
     let old_expire: Option<i32> = {
         use saleor_rustify_db::entities::channel_channel::{Column as CCol, Entity as CEnt};
-        use sea_orm::{ColumnTrait, QueryFilter, QuerySelect};
+        use sea_orm::QuerySelect;
         CEnt::find_by_id(ch)
             .select_only()
             .column(CCol::ExpireOrdersAfter)
