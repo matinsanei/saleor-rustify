@@ -326,11 +326,20 @@ pub async fn apply_voucher(
     channel_slug: &str,
 ) -> Result<VoucherApplication> {
     let (ch_id, _) = channel_info(db, channel_slug).await?;
-    let code_row = discount_vouchercode::Entity::find()
-        .filter(discount_vouchercode::Column::Code.eq(code))
+    let clean_code = code.trim();
+    let code_row = match discount_vouchercode::Entity::find()
+        .filter(discount_vouchercode::Column::Code.eq(clean_code))
         .one(db)
         .await?
-        .ok_or_else(|| DbError::SeaOrm(sea_orm::DbErr::RecordNotFound(code.into())))?;
+    {
+        Some(r) => r,
+        None => {
+            let all = discount_vouchercode::Entity::find().all(db).await?;
+            all.into_iter()
+                .find(|r| r.code.eq_ignore_ascii_case(clean_code))
+                .ok_or_else(|| DbError::SeaOrm(sea_orm::DbErr::RecordNotFound(clean_code.into())))?
+        }
+    };
     if !code_row.is_active {
         return Err(DbError::SeaOrm(sea_orm::DbErr::Custom(
             "voucher code inactive".into(),
@@ -339,7 +348,7 @@ pub async fn apply_voucher(
     let v = discount_voucher::Entity::find_by_id(code_row.voucher_id)
         .one(db)
         .await?
-        .ok_or_else(|| DbError::SeaOrm(sea_orm::DbErr::RecordNotFound(code.into())))?;
+        .ok_or_else(|| DbError::SeaOrm(sea_orm::DbErr::RecordNotFound(clean_code.into())))?;
     let now: sea_orm::prelude::DateTimeWithTimeZone = Utc::now().into();
     if v.start_date > now {
         return Err(DbError::SeaOrm(sea_orm::DbErr::Custom(
@@ -360,6 +369,34 @@ pub async fn apply_voucher(
             )));
         }
     }
+
+    // Checkout row must exist.
+    let co = checkout_checkout::Entity::find_by_id(checkout_token)
+        .one(db)
+        .await?
+        .ok_or_else(|| DbError::CheckoutNotFound(checkout_token.to_string()))?;
+
+    // Check single-use per customer
+    if v.apply_once_per_customer {
+        if let Some(ref email) = co.email {
+            let clean_email = email.trim();
+            if !clean_email.is_empty() {
+                use crate::entities::discount_vouchercustomer;
+                let used_before = discount_vouchercustomer::Entity::find()
+                    .filter(discount_vouchercustomer::Column::VoucherCodeId.eq(code_row.id))
+                    .filter(discount_vouchercustomer::Column::CustomerEmail.eq(clean_email))
+                    .one(db)
+                    .await?
+                    .is_some();
+                if used_before {
+                    return Err(DbError::SeaOrm(sea_orm::DbErr::Custom(
+                        "VOUCHER_ALREADY_USED: You have already used this voucher".into(),
+                    )));
+                }
+            }
+        }
+    }
+
     let listing = discount_voucherchannellisting::Entity::find()
         .filter(discount_voucherchannellisting::Column::VoucherId.eq(v.id))
         .filter(discount_voucherchannellisting::Column::ChannelId.eq(ch_id))
@@ -371,30 +408,33 @@ pub async fn apply_voucher(
             ))
         })?;
 
-    // Checkout row must exist.
-    let co = checkout_checkout::Entity::find_by_id(checkout_token)
-        .one(db)
-        .await?
-        .ok_or_else(|| DbError::CheckoutNotFound(checkout_token.to_string()))?;
+    // Check minimum spent requirement
+    if let Some(min_spent) = listing.min_spent_amount {
+        if min_spent > Decimal::ZERO {
+            let lines = crate::entities::checkout_checkoutline::Entity::find()
+                .filter(crate::entities::checkout_checkoutline::Column::CheckoutId.eq(checkout_token))
+                .all(db)
+                .await?;
+            let subtotal: Decimal = lines.iter().map(|l| l.total_price_gross_amount).sum();
+            if subtotal < min_spent {
+                return Err(DbError::SeaOrm(sea_orm::DbErr::Custom(
+                    format!("VOUCHER_NOT_APPLICABLE: Minimum spend of {} {} required", min_spent, listing.currency),
+                )));
+            }
+        }
+    }
 
     match v.r#type.as_str() {
         "shipping" => {
-            // Django: a SHIPPING voucher needs a selected delivery method
-            // (VOUCHER_NOT_APPLICABLE otherwise — this is why callers pick
-            // the method before applying the code). The discount applies to
-            // the method's channel-listing price: fixed is capped at it,
-            // percentage takes that share of it. A zero-price (symbolic)
-            // method applies cleanly with a zero discount.
-            let mid = co.shipping_method_id.ok_or_else(|| {
-                DbError::SeaOrm(sea_orm::DbErr::Custom(
-                    "VOUCHER_NOT_APPLICABLE: shipping voucher needs a delivery method".into(),
-                ))
-            })?;
-            let ship: Decimal = crate::checkout_store::shipping_method_price(db, mid, ch_id)
-                .await?
-                .unwrap_or(Decimal::ZERO);
-            // Fixed is capped at the shipping price; percentage takes that
-            // share of it (Django applies the voucher to the shipping leg).
+            // If shipping method is already selected, calculate discount against it.
+            // If not yet selected (cart page), allow applying code with 0 discount now;
+            // refresh_totals will automatically recalculate once shipping is chosen.
+            let ship: Decimal = match co.shipping_method_id {
+                Some(mid) => crate::checkout_store::shipping_method_price(db, mid, ch_id)
+                    .await?
+                    .unwrap_or(Decimal::ZERO),
+                None => Decimal::ZERO,
+            };
             let discount = match v.discount_value_type.as_str() {
                 "fixed" => listing.discount_value.min(ship),
                 "percentage" => {
@@ -408,7 +448,7 @@ pub async fn apply_voucher(
                 _ => Decimal::ZERO,
             };
             let mut co_am: checkout_checkout::ActiveModel = co.into();
-            co_am.voucher_code = Set(Some(code.to_string()));
+            co_am.voucher_code = Set(Some(clean_code.to_string()));
             co_am.update(db).await?;
             // One voucher discount per checkout (replace on re-apply → idempotent).
             discount_checkoutdiscount::Entity::delete_many()
@@ -424,7 +464,7 @@ pub async fn apply_voucher(
                 value: Set(listing.discount_value),
                 amount_value: Set(discount),
                 currency: Set(listing.currency.clone()),
-                voucher_code: Set(Some(code.to_string())),
+                voucher_code: Set(Some(clean_code.to_string())),
                 checkout_id: Set(Some(checkout_token)),
                 voucher_id: Set(Some(v.id)),
                 ..Default::default()
@@ -433,7 +473,7 @@ pub async fn apply_voucher(
             .await?;
             Ok(VoucherApplication {
                 voucher_id: v.id,
-                code: code.to_string(),
+                code: clean_code.to_string(),
                 voucher_type: v.r#type,
                 value_type: v.discount_value_type,
                 value: listing.discount_value,
@@ -756,5 +796,143 @@ async fn increment_code_used(db: &impl sea_orm::ConnectionTrait, code: &str) -> 
         vec![code.into()],
     ))
     .await?;
+    Ok(())
+}
+
+/// Dynamically re-validates and re-calculates active voucher discount when cart lines change.
+/// If minimum spend is no longer met, or voucher expired, drops the voucher cleanly.
+/// If percentage discount, recalculates amount against current subtotal.
+pub async fn revalidate_and_refresh_voucher(
+    db: &impl sea_orm::ConnectionTrait,
+    checkout_token: Uuid,
+    subtotal: Decimal,
+    shipping_price: Decimal,
+) -> Result<()> {
+    let Some(co) = checkout_checkout::Entity::find_by_id(checkout_token).one(db).await? else {
+        return Ok(());
+    };
+    let Some(ref code) = co.voucher_code else {
+        return Ok(());
+    };
+
+    let code_row = match discount_vouchercode::Entity::find()
+        .filter(discount_vouchercode::Column::Code.eq(code))
+        .one(db)
+        .await?
+    {
+        Some(r) => r,
+        None => {
+            clear_voucher_from_checkout(db, checkout_token).await?;
+            return Ok(());
+        }
+    };
+
+    if !code_row.is_active {
+        clear_voucher_from_checkout(db, checkout_token).await?;
+        return Ok(());
+    }
+
+    let Some(v) = discount_voucher::Entity::find_by_id(code_row.voucher_id).one(db).await? else {
+        clear_voucher_from_checkout(db, checkout_token).await?;
+        return Ok(());
+    };
+
+    let now: sea_orm::prelude::DateTimeWithTimeZone = Utc::now().into();
+    if v.start_date > now || v.end_date.map(|e| e < now).unwrap_or(false) {
+        clear_voucher_from_checkout(db, checkout_token).await?;
+        return Ok(());
+    }
+
+    let Some(listing) = discount_voucherchannellisting::Entity::find()
+        .filter(discount_voucherchannellisting::Column::VoucherId.eq(v.id))
+        .filter(discount_voucherchannellisting::Column::ChannelId.eq(co.channel_id))
+        .one(db)
+        .await?
+    else {
+        clear_voucher_from_checkout(db, checkout_token).await?;
+        return Ok(());
+    };
+
+    // Re-check minimum spent requirement against the new subtotal
+    if let Some(min_spent) = listing.min_spent_amount {
+        if subtotal < min_spent {
+            clear_voucher_from_checkout(db, checkout_token).await?;
+            return Ok(());
+        }
+    }
+
+    // Dynamic re-calculation of discount amount
+    match v.r#type.as_str() {
+        "entire_order" => {
+            let amount = match v.discount_value_type.as_str() {
+                "fixed" => listing.discount_value.min(subtotal),
+                "percentage" => {
+                    let after = saleor_rustify_core::discount::apply_percentage(
+                        subtotal,
+                        listing.discount_value,
+                        &listing.currency,
+                    );
+                    (subtotal - after).max(Decimal::ZERO)
+                }
+                _ => Decimal::ZERO,
+            };
+
+            if let Some(disc) = discount_checkoutdiscount::Entity::find()
+                .filter(discount_checkoutdiscount::Column::CheckoutId.eq(checkout_token))
+                .filter(discount_checkoutdiscount::Column::Type.eq("voucher"))
+                .one(db)
+                .await?
+            {
+                let mut am: discount_checkoutdiscount::ActiveModel = disc.into();
+                am.amount_value = Set(amount);
+                am.update(db).await?;
+            }
+        }
+        "shipping" => {
+            let discount = match v.discount_value_type.as_str() {
+                "fixed" => listing.discount_value.min(shipping_price),
+                "percentage" => {
+                    let after = saleor_rustify_core::discount::apply_percentage(
+                        shipping_price,
+                        listing.discount_value,
+                        &listing.currency,
+                    );
+                    (shipping_price - after).max(Decimal::ZERO)
+                }
+                _ => Decimal::ZERO,
+            };
+
+            if let Some(disc) = discount_checkoutdiscount::Entity::find()
+                .filter(discount_checkoutdiscount::Column::CheckoutId.eq(checkout_token))
+                .filter(discount_checkoutdiscount::Column::Type.eq("voucher"))
+                .one(db)
+                .await?
+            {
+                let mut am: discount_checkoutdiscount::ActiveModel = disc.into();
+                am.amount_value = Set(discount);
+                am.update(db).await?;
+            }
+        }
+        _ => {}
+    }
+
+    Ok(())
+}
+
+async fn clear_voucher_from_checkout(
+    db: &impl sea_orm::ConnectionTrait,
+    checkout_token: Uuid,
+) -> Result<()> {
+    discount_checkoutdiscount::Entity::delete_many()
+        .filter(discount_checkoutdiscount::Column::CheckoutId.eq(checkout_token))
+        .filter(discount_checkoutdiscount::Column::Type.eq("voucher"))
+        .exec(db)
+        .await?;
+
+    if let Some(co) = checkout_checkout::Entity::find_by_id(checkout_token).one(db).await? {
+        let mut am: checkout_checkout::ActiveModel = co.into();
+        am.voucher_code = Set(None);
+        am.update(db).await?;
+    }
     Ok(())
 }
