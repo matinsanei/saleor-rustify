@@ -107,6 +107,7 @@ pub async fn create_promotion(
     start: Option<chrono::DateTime<Utc>>,
     end: Option<chrono::DateTime<Utc>>,
     rules: Vec<NewRule>,
+    external_reference: Option<String>,
 ) -> Result<Uuid> {
     if name.trim().is_empty() {
         return Err(fail("name is required"));
@@ -128,6 +129,7 @@ pub async fn create_promotion(
         created_at: Set(t.into()),
         updated_at: Set(t.into()),
         r#type: Set(promo_type.to_string()),
+        external_reference: Set(external_reference),
         ..Default::default()
     }
     .insert(&txn)
@@ -148,6 +150,7 @@ pub async fn update_promotion(
     description: Option<Value>,
     start: Option<chrono::DateTime<Utc>>,
     end: Option<Option<chrono::DateTime<Utc>>>,
+    external_reference: Option<Option<String>>,
 ) -> Result<()> {
     let txn = db.begin().await?;
     let p = discount_promotion::Entity::find_by_id(id)
@@ -179,6 +182,9 @@ pub async fn update_promotion(
     }
     if let Some(e) = end {
         am.end_date = Set(e.map(|d| d.into()));
+    }
+    if let Some(ext) = external_reference {
+        am.external_reference = Set(ext);
     }
     am.updated_at = Set(Utc::now().into());
     am.update(&txn).await?;
@@ -420,6 +426,7 @@ pub struct NewVoucher {
     pub end: Option<chrono::DateTime<Utc>>,
     pub codes: Vec<String>,
     pub listings: Vec<ChannelListingInput>,
+    pub external_reference: Option<String>,
 }
 
 async fn catalogue_links(
@@ -536,6 +543,7 @@ pub async fn create_voucher(
         apply_once_per_customer: Set(v.apply_once_per_customer),
         only_for_staff: Set(v.only_for_staff),
         single_use: Set(v.single_use),
+        external_reference: Set(v.external_reference.clone()),
         ..Default::default()
     }
     .insert(&txn)
@@ -574,6 +582,7 @@ pub struct UpdateVoucher {
     pub only_for_staff: Option<bool>,
     pub single_use: Option<bool>,
     pub add_codes: Vec<String>,
+    pub external_reference: Option<Option<String>>,
 }
 
 /// Update voucher header + append codes (Django `voucherUpdate`; catalogue
@@ -622,6 +631,9 @@ pub async fn update_voucher(
     }
     if let Some(x) = upd.single_use {
         am.single_use = Set(x);
+    }
+    if let Some(ext) = upd.external_reference.clone() {
+        am.external_reference = Set(ext);
     }
     am.update(&txn).await?;
     add_codes(&txn, id, &upd.add_codes, currency).await?;
@@ -855,6 +867,7 @@ pub async fn create_sale_as_promotion(
             channel_ids,
             gift_variant_ids: vec![],
         }],
+        None,
     )
     .await?;
     // Legacy-origin tag for the sales list.

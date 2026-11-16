@@ -29,11 +29,11 @@ fn rule(channels: Vec<i32>) -> promo_writes::NewRule {
 #[tokio::test]
 async fn promotion_rule_lifecycle() {
     let db = db().await;
-    let pid = promo_writes::create_promotion(&db, "Smoke Promo", "catalogue", json!({}), None, None, vec![rule(vec![])])
+    let pid = promo_writes::create_promotion(&db, "Smoke Promo", "catalogue", json!({}), None, None, vec![rule(vec![])], None)
         .await
         .unwrap();
-    assert!(promo_writes::create_promotion(&db, "  ", "catalogue", json!({}), None, None, vec![]).await.is_err());
-    promo_writes::update_promotion(&db, pid, Some("Smoke Promo 2".into()), None, None, None)
+    assert!(promo_writes::create_promotion(&db, "  ", "catalogue", json!({}), None, None, vec![], None).await.is_err());
+    promo_writes::update_promotion(&db, pid, Some("Smoke Promo 2".into()), None, None, None, None)
         .await
         .unwrap();
     let rid = promo_writes::create_rule(&db, pid, &rule(vec![])).await.unwrap();

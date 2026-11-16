@@ -433,6 +433,7 @@ async fn voucher_from(input: gen::VoucherInput) -> std::result::Result<saleor_ru
         end: input.end_date.map(|d| d.with_timezone(&chrono::Utc)),
         codes,
         listings: vec![],
+        external_reference: input.external_reference.clone(),
     })
 }
 
@@ -500,6 +501,7 @@ async fn assemble_voucher(db: &sea_orm::DatabaseConnection, vid: i32) -> Result<
         private_metadata: vec![],
         metadata: vec![],
         name: v.name.clone(),
+        external_reference: v.external_reference.clone(),
         code: None,
         usage_limit: v.usage_limit,
         used: Some(used as i32),
@@ -1742,11 +1744,30 @@ impl CommerceQuery {
         }))
     }
 
-    /// One voucher (Django `voucher`).
-    async fn voucher(&self, ctx: &Context<'_>, id: ID, channel: Option<String>) -> Result<Option<gen::Voucher>> {
+    /// One voucher (Django `voucher(id, externalReference)`).
+    async fn voucher(
+        &self,
+        ctx: &Context<'_>,
+        id: Option<ID>,
+        #[graphql(name = "externalReference")] external_reference: Option<String>,
+        channel: Option<String>,
+    ) -> Result<Option<gen::Voucher>> {
         let _ = channel;
         let g = ctx.data::<GqlContext>()?; let db = g.db()?;
-        let vid = saleor_rustify_db::catalog::parse_gid(&id.0).unwrap_or(-1);
+        let resolved_id = if let Some(i) = id {
+            saleor_rustify_db::catalog::parse_gid(&i.0)
+        } else if let Some(ref ext) = external_reference {
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+            saleor_rustify_db::entities::discount_voucher::Entity::find()
+                .filter(saleor_rustify_db::entities::discount_voucher::Column::ExternalReference.eq(ext))
+                .one(db)
+                .await
+                .map_err(|e| Error::new(e.to_string()))?
+                .map(|v| v.id)
+        } else {
+            None
+        };
+        let Some(vid) = resolved_id else { return Ok(None) };
         match assemble_voucher(db, vid).await {
             Ok(v) => Ok(Some(v)),
             Err(_) => Ok(None),
@@ -2501,6 +2522,7 @@ impl CommerceQuery {
             private_metadata: vec![],
             metadata: vec![],
             name: Some(p.name),
+            external_reference: None,
             // Dashboard switches on PromotionTypeEnum (CATALOGUE/ORDER) and
             // throws on anything else — DB stores lowercase.
             r#type: Some(p.promotion_type.to_uppercase()),
@@ -2512,11 +2534,29 @@ impl CommerceQuery {
         Ok(gen::PromotionCountableConnection { edges, page_info: Some(crate::common::PageInfo { has_next_page: false, has_previous_page: false, start_cursor: None, end_cursor: None }) })
     }
 
-    /// Saleor `promotion(id)` — full details for DiscountDetails
+    /// Saleor `promotion(id, externalReference)` — full details for DiscountDetails
     /// (`/discounts/sales/:id` routes here; the list root stays slim).
-    async fn promotion(&self, ctx: &Context<'_>, id: ID) -> Result<Option<gen::Promotion>> {
+    async fn promotion(
+        &self,
+        ctx: &Context<'_>,
+        id: Option<ID>,
+        #[graphql(name = "externalReference")] external_reference: Option<String>,
+    ) -> Result<Option<gen::Promotion>> {
         let g = ctx.data::<GqlContext>()?; let db = g.db()?;
-        let Some(pid) = crate::common::parse_uuid_gid(&id.0) else { return Ok(None) };
+        let resolved_id = if let Some(i) = id {
+            crate::common::parse_uuid_gid(&i.0)
+        } else if let Some(ref ext) = external_reference {
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+            saleor_rustify_db::entities::discount_promotion::Entity::find()
+                .filter(saleor_rustify_db::entities::discount_promotion::Column::ExternalReference.eq(ext))
+                .one(db)
+                .await
+                .map_err(|e| Error::new(e.to_string()))?
+                .map(|p| p.id)
+        } else {
+            None
+        };
+        let Some(pid) = resolved_id else { return Ok(None) };
         Ok(assemble_promotion(db, pid).await.map_err(|e| Error::new(e.to_string()))?)
     }
 
@@ -3290,6 +3330,7 @@ impl CommerceMutation {
             input.start_date.map(|d| d.with_timezone(&chrono::Utc)),
             input.end_date.map(|d| d.with_timezone(&chrono::Utc)),
             rules,
+            input.external_reference.clone(),
         ).await {
             Ok(id) => id,
             Err(e) => return Ok(err(e.to_string())),
@@ -3315,6 +3356,7 @@ impl CommerceMutation {
             input.description.clone(),
             input.start_date.map(|d| d.with_timezone(&chrono::Utc)),
             input.end_date.map(|d| Some(d.with_timezone(&chrono::Utc))),
+            input.external_reference.map(Some),
         ).await {
             // end_date None = unchanged (clearing needs explicit null; the
             // dashboard sends new ranges, never clears — documented).
@@ -3478,6 +3520,7 @@ impl CommerceMutation {
             apply_once_per_customer: input.apply_once_per_customer,
             only_for_staff: input.only_for_staff,
             single_use: input.single_use,
+            external_reference: input.external_reference.clone().map(Some),
             add_codes: {
                 let mut c = input.add_codes.clone().unwrap_or_default();
                 if let Some(s) = input.code.clone() {
@@ -4235,6 +4278,7 @@ impl CommerceMutation {
                 db, pid, Some(n), None,
                 input.start_date.map(|d| d.with_timezone(&chrono::Utc)),
                 input.end_date.map(|d| Some(d.with_timezone(&chrono::Utc))),
+                None,
             ).await {
                 return Ok(err(e.to_string()));
             }
@@ -4243,6 +4287,7 @@ impl CommerceMutation {
                 db, pid, None, None,
                 input.start_date.map(|d| d.with_timezone(&chrono::Utc)),
                 input.end_date.map(|d| Some(d.with_timezone(&chrono::Utc))),
+                None,
             ).await {
                 return Ok(err(e.to_string()));
             }
@@ -4829,7 +4874,7 @@ async fn assemble_promotion(
     let q = |sql: String, params: Vec<sea_orm::Value>| async move {
         db.query_all(Statement::from_sql_and_values(sea_orm::DatabaseBackend::Postgres, sql, params)).await
     };
-    let prows = q("SELECT id::text AS id, name, description, type, start_date, end_date, metadata, private_metadata FROM discount_promotion WHERE id = $1::uuid".into(),
+    let prows = q("SELECT id::text AS id, name, description, type, start_date, end_date, metadata, private_metadata, external_reference FROM discount_promotion WHERE id = $1::uuid".into(),
         vec![pid.to_string().into()]).await.map_err(|e| e.to_string())?;
     let Some(prow) = prows.into_iter().next() else { return Ok(None) };
     let rrows = q("SELECT id::text AS id, name, description, catalogue_predicate, order_predicate, reward_type, reward_value_type, reward_value FROM discount_promotionrule WHERE promotion_id = $1::uuid ORDER BY id".into(),
@@ -4885,6 +4930,7 @@ async fn assemble_promotion(
         private_metadata: meta(&prow, "private_metadata"),
         metadata: meta(&prow, "metadata"),
         name: prow.try_get::<String>("", "name").ok(),
+        external_reference: prow.try_get::<Option<String>>("", "external_reference").ok().flatten(),
         r#type: prow.try_get::<String>("", "type").ok().map(|t| t.to_uppercase()),
         description: prow.try_get::<Option<serde_json::Value>>("", "description").ok().flatten(),
         start_date: prow.try_get::<Option<chrono::DateTime<chrono::Utc>>>("", "start_date").ok().flatten(),

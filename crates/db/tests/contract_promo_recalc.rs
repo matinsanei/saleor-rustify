@@ -93,6 +93,7 @@ async fn promo_recalc_end_to_end() {
             channel_ids: vec![ch],
             gift_variant_ids: vec![],
         }],
+        None,
     )
     .await
     .unwrap();

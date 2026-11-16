@@ -16708,6 +16708,9 @@ pub struct PromotionCreateInput {
     #[graphql(name = "rules")]
     pub rules: Option<Vec<PromotionRuleInput>>,
 
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
+
 }
 
 
@@ -16889,6 +16892,9 @@ pub struct PromotionUpdateInput {
 
     #[graphql(name = "name")]
     pub name: Option<String>,
+
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
 
 }
 
@@ -18107,6 +18113,9 @@ pub struct VoucherInput {
 
     #[graphql(name = "name")]
     pub name: Option<String>,
+
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
 
     #[graphql(name = "code")]
     pub code: Option<String>,
@@ -25914,6 +25923,9 @@ pub struct Promotion {
     #[graphql(name = "name")]
     pub name: Option<String>,
 
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
+
     #[graphql(name = "type")]
     pub r#type: Option<String>,
 
@@ -28363,6 +28375,9 @@ pub struct Voucher {
 
     #[graphql(name = "name")]
     pub name: Option<String>,
+
+    #[graphql(name = "externalReference")]
+    pub external_reference: Option<String>,
 
     #[graphql(name = "code")]
     pub code: Option<String>,

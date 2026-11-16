@@ -98,6 +98,7 @@ async fn lifecycle_end_to_end() {
             channel_ids: vec![],
             gift_variant_ids: vec![],
         }],
+        None,
     )
     .await
     .unwrap();
