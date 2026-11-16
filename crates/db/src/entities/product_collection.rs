@@ -22,6 +22,8 @@ pub struct Model {
     pub private_metadata: Json,
     #[sea_orm(unique)]
     pub external_reference: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub full_description: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

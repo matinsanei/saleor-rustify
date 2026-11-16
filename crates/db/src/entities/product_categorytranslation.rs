@@ -15,6 +15,8 @@ pub struct Model {
     pub description: Option<Json>,
     pub category_id: i32,
     pub slug: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub full_description: Option<Json>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

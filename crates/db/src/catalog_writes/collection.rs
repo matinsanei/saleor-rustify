@@ -49,6 +49,7 @@ pub async fn create_collection(
     is_published: bool,
     products: &[i32],
     external_reference: Option<&str>,
+    full_description: Option<&str>,
 ) -> Result<i32> {
     if slug_taken(db, "product_collection", slug, None).await? {
         return Err(DbError::Catalog("slug already exists".into()));
@@ -57,16 +58,20 @@ pub async fn create_collection(
     let desc = description.unwrap_or("");
     let desc_json: serde_json::Value =
         serde_json::from_str(desc).unwrap_or_else(|_| serde_json::Value::String(desc.to_string()));
+    let full_desc_json: Option<serde_json::Value> = full_description.map(|d| {
+        serde_json::from_str(d).unwrap_or_else(|_| serde_json::Value::String(d.to_string()))
+    });
     let st = Statement::from_sql_and_values(
         sea_orm::DatabaseBackend::Postgres,
         "INSERT INTO product_collection \
-         (name, slug, description, background_image_alt, metadata, private_metadata, external_reference) \
-         VALUES ($1, $2, $3::jsonb, '', '{}', '{}', $4) RETURNING id",
+         (name, slug, description, background_image_alt, metadata, private_metadata, external_reference, full_description) \
+         VALUES ($1, $2, $3::jsonb, '', '{}', '{}', $4, $5::jsonb) RETURNING id",
         [
             name.to_string().into(),
             slug.to_string().into(),
             desc_json.to_string().into(),
             external_reference.map(str::to_string).into(),
+            full_desc_json.map(|v| v.to_string()).into(),
         ],
     );
     let row = txn.query_one(st).await.map_err(DbError::SeaOrm)?.ok_or_else(|| DbError::Catalog("collection insert failed".into()))?;
@@ -88,6 +93,7 @@ pub struct CollectionPatch {
     pub seo_description: Option<String>,
     pub products: Option<Vec<i32>>,
     pub external_reference: Option<String>,
+    pub full_description: Option<String>,
 }
 
 pub async fn update_collection(db: &DatabaseConnection, id: i32, p: &CollectionPatch) -> Result<()> {
@@ -122,6 +128,11 @@ pub async fn update_collection(db: &DatabaseConnection, id: i32, p: &CollectionP
     }
     if let Some(v) = p.external_reference.as_deref() {
         push("external_reference", v.to_string().into());
+    }
+    if let Some(v) = p.full_description.as_deref() {
+        let json: serde_json::Value =
+            serde_json::from_str(v).unwrap_or_else(|_| serde_json::Value::String(v.to_string()));
+        push("full_description", json.to_string().into());
     }
     if !sets.is_empty() {
         exec(&txn, &format!("UPDATE product_collection SET {} WHERE id = $1", sets.join(", ")), params).await?;

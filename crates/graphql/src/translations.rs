@@ -131,7 +131,7 @@ pub(crate) async fn category_translation(
         "category_id",
         eid,
         lang,
-        "id, name, slug, seo_title, seo_description, description",
+        "id, name, slug, seo_title, seo_description, description, full_description",
     )
     .await?;
     Some(gen::CategoryTranslation {
@@ -145,6 +145,7 @@ pub(crate) async fn category_translation(
         slug: get_str(&r, "slug"),
         name: get_str(&r, "name"),
         description: js(get_json_text(&r, "description")),
+        full_description: js(get_json_text(&r, "full_description")),
     })
 }
 
@@ -159,7 +160,7 @@ pub(crate) async fn collection_translation(
         "collection_id",
         eid,
         lang,
-        "id, name, slug, seo_title, seo_description, description",
+        "id, name, slug, seo_title, seo_description, description, full_description",
     )
     .await?;
     Some(gen::CollectionTranslation {
@@ -173,6 +174,7 @@ pub(crate) async fn collection_translation(
         slug: get_str(&r, "slug"),
         name: get_str(&r, "name"),
         description: js(get_json_text(&r, "description")),
+        full_description: js(get_json_text(&r, "full_description")),
     })
 }
 
@@ -1310,10 +1312,16 @@ impl TranslationMutation {
                 ("seo_title", input.seo_title.clone()),
                 ("seo_description", input.seo_description.clone()),
             ],
-            &[(
-                "description",
-                input.description.clone().map(|d| d.0.clone()),
-            )],
+            &[
+                (
+                    "description",
+                    input.description.clone().map(|d| d.0.clone()),
+                ),
+                (
+                    "full_description",
+                    input.full_description.clone().map(|d| d.0.clone()),
+                ),
+            ],
         )
         .await;
         match r {
@@ -1362,10 +1370,16 @@ impl TranslationMutation {
                 ("seo_title", input.seo_title.clone()),
                 ("seo_description", input.seo_description.clone()),
             ],
-            &[(
-                "description",
-                input.description.clone().map(|d| d.0.clone()),
-            )],
+            &[
+                (
+                    "description",
+                    input.description.clone().map(|d| d.0.clone()),
+                ),
+                (
+                    "full_description",
+                    input.full_description.clone().map(|d| d.0.clone()),
+                ),
+            ],
         )
         .await;
         match r {

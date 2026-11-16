@@ -1093,6 +1093,7 @@ impl CatalogQuery {
                 seo_description: seo_d,
                 name: Some(name),
                 description: None,
+                full_description: None,
                 slug: Some(cslug),
                 parent: None,
                 level: Some(level),
@@ -1170,6 +1171,7 @@ impl CatalogQuery {
             seo_description: seo_d,
             name: Some(name),
             description: None,
+            full_description: None,
             slug: Some(cslug),
             channel_listings: vec![],
             external_reference: ext_ref,
@@ -1913,6 +1915,7 @@ async fn assemble_list_products(
                         seo_description: None,
                         name: Some(name.clone()),
                         description: None,
+                        full_description: None,
                         slug: Some(slug.clone()),
                         parent: None,
                         level: None,
@@ -4279,6 +4282,7 @@ impl CatalogWriteMutation {
             input.description.as_ref().map(|d| d.0.as_str()),
             pid,
             input.external_reference.as_deref(),
+            input.full_description.as_ref().map(|d| d.0.as_str()),
         )
         .await
         {
@@ -4319,6 +4323,7 @@ impl CatalogWriteMutation {
             seo_title: input.seo.clone().and_then(|s| s.title),
             seo_description: input.seo.clone().and_then(|s| s.description),
             external_reference: input.external_reference.clone(),
+            full_description: input.full_description.clone().map(|d| d.0.clone()),
         };
         match saleor_rustify_db::catalog_writes::update_category(db, cid, &patch).await {
             Ok(()) => Ok(gen::CategoryUpdate {
@@ -4385,6 +4390,7 @@ impl CatalogWriteMutation {
             input.is_published.unwrap_or(false),
             &prods,
             input.external_reference.as_deref(),
+            input.full_description.as_ref().map(|d| d.0.as_str()),
         )
         .await
         {
@@ -4429,6 +4435,7 @@ impl CatalogWriteMutation {
             // membership via collectionAdd/RemoveProducts).
             products: None,
             external_reference: input.external_reference.clone(),
+            full_description: input.full_description.clone().map(|d| d.0.clone()),
         };
         match saleor_rustify_db::catalog_writes::update_collection(db, cid, &patch).await {
             Ok(()) => Ok(gen::CollectionUpdate {
