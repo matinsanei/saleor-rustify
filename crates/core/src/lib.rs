@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod checkout;
+pub mod crm;
 pub mod discount;
 pub mod draft;
 pub mod giftcard;

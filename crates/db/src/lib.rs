@@ -46,6 +46,7 @@ pub mod reconcile;
 pub mod relations;
 pub mod webhooks;
 pub mod marketplace;
+pub mod crm;
 
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 

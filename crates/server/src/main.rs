@@ -99,6 +99,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 tracing::info!("marketplace migrations applied successfully");
             }
+            if let Err(e) = saleor_rustify_db::crm::apply_crm_migrations(&pool).await {
+                tracing::error!("failed to apply CRM migrations: {e}");
+            } else {
+                tracing::info!("CRM migrations applied successfully");
+            }
             Some(pool)
         }
         Err(e) => {

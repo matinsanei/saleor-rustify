@@ -26,6 +26,7 @@ pub mod checkout;
 pub mod commerce;
 pub mod common;
 pub mod context;
+pub mod crm;
 pub mod metadata;
 
 pub mod mail;
