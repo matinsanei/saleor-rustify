@@ -306,6 +306,24 @@ pub fn signed_headers(
     saleor_rustify_core::webhooks::delivery_headers(domain, event_type, &sig)
 }
 
+pub struct WebhookDeliveryMeta {
+    pub secret_key: Option<String>,
+    pub custom_headers: Option<serde_json::Value>,
+}
+
+pub async fn webhook_delivery_meta(
+    db: &impl sea_orm::ConnectionTrait,
+    webhook_id: i32,
+) -> Result<Option<WebhookDeliveryMeta>> {
+    Ok(webhook_webhook::Entity::find_by_id(webhook_id)
+        .one(db)
+        .await?
+        .map(|w| WebhookDeliveryMeta {
+            secret_key: w.secret_key,
+            custom_headers: w.custom_headers,
+        }))
+}
+
 pub async fn webhook_secret(
     db: &impl sea_orm::ConnectionTrait,
     webhook_id: i32,

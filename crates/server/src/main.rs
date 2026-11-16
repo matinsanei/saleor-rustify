@@ -44,8 +44,16 @@ use saleor_rustify_server::{
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let env_filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,saleor_rustify=info,tower_http=info"));
+
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_env_filter(env_filter)
+        .with_target(false)
+        .with_thread_ids(false)
+        .with_file(false)
+        .with_line_number(false)
+        .compact()
         .init();
 
     // Runtime modes mirroring Saleor's processes (uvicorn / celery worker /
@@ -207,9 +215,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ]))
                 }
             };
-            // Debug log: first 500 chars of query so Dashboard mismatches are visible
-            // in backend logs (RUST_LOG=info).
-            tracing::info!(query = %req.query.chars().take(500).collect::<String>(), op = ?req.operation_name);
+            let op_name = req
+                .operation_name
+                .clone()
+                .unwrap_or_else(|| "AnonymousQuery".to_string());
+            let start = std::time::Instant::now();
+            tracing::debug!(query = %req.query, op = %op_name, "GraphQL query payload");
             // Auth: Saleor reads HTTP_AUTHORIZATION_BEARER first
             // (`authorization-bearer: <token>`, what the Dashboard always
             // sends — see dashboard/src/graphql/authFetch.ts), falling back
@@ -246,10 +257,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Json({
                 let resp = schema.execute(req).await;
-                if !resp.errors.is_empty() {
+                let elapsed = start.elapsed();
+                if resp.errors.is_empty() {
+                    tracing::info!(
+                        op = %op_name,
+                        elapsed_ms = elapsed.as_millis(),
+                        "✓ GraphQL {op_name} ({elapsed:?})"
+                    );
+                } else {
+                    let err_msgs: Vec<String> = resp.errors.iter().map(|e| e.message.clone()).collect();
                     tracing::warn!(
-                        errors = ?resp.errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>(),
-                        "graphql field errors"
+                        op = %op_name,
+                        elapsed_ms = elapsed.as_millis(),
+                        errors = ?err_msgs,
+                        "✗ GraphQL {op_name} failed ({elapsed:?}): {:?}", err_msgs
                     );
                 }
                 resp

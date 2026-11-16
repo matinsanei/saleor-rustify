@@ -64,14 +64,37 @@ pub async fn deliver(
     if delivery.status == "success" {
         return Ok(delivery); // idempotent: delivered stays delivered
     }
-    let secret = webhooks::webhook_secret(db, delivery.webhook_id)
+    let meta = webhooks::webhook_delivery_meta(db, delivery.webhook_id)
         .await
         .map_err(|e| e.to_string())?
-        .unwrap_or_default();
+        .unwrap_or(webhooks::WebhookDeliveryMeta {
+            secret_key: None,
+            custom_headers: None,
+        });
+    let secret = meta.secret_key.unwrap_or_default();
     if secret.is_empty() {
         return Err("webhook has no secret".into());
     }
-    let headers = webhooks::signed_headers(domain, &delivery.event_type, &delivery.payload, &secret);
+    let mut headers = webhooks::signed_headers(domain, &delivery.event_type, &delivery.payload, &secret);
+    if let Some(ch) = meta.custom_headers {
+        if let Some(obj) = ch.as_object() {
+            for (k, v) in obj {
+                if let Some(s) = v.as_str() {
+                    headers.push((k.clone(), s.to_string()));
+                }
+            }
+        } else if let Some(s) = ch.as_str() {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(s) {
+                if let Some(obj) = val.as_object() {
+                    for (k, v) in obj {
+                        if let Some(s) = v.as_str() {
+                            headers.push((k.clone(), s.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()

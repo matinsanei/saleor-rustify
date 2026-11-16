@@ -45,11 +45,19 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 /// Saleor request headers for a delivery.
+/// Includes both standard `Saleor-*` and legacy/compat `X-Saleor-*` headers
+/// plus HMAC signature headers to guarantee 100% interoperability with any
+/// third-party Saleor App, SDK, or custom webhook receiver.
 pub fn delivery_headers(domain: &str, event_type: &str, signature: &str) -> Vec<(String, String)> {
     vec![
         ("Saleor-Domain".into(), domain.into()),
+        ("X-Saleor-Domain".into(), domain.into()),
         ("Saleor-Event".into(), event_type.into()),
+        ("X-Saleor-Event".into(), event_type.into()),
         ("Saleor-Signature".into(), signature.into()),
+        ("X-Saleor-Signature".into(), signature.into()),
+        ("Saleor-Hmac-Sha256".into(), signature.into()),
+        ("X-Saleor-Hmac-Sha256".into(), signature.into()),
         ("Content-Type".into(), "application/json".into()),
     ]
 }
