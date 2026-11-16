@@ -56,7 +56,7 @@ pub async fn send_mail_with(cfg: SmtpConfig, to: &str, subject: &str, body: &str
         "From: {}\r\nTo: {to}\r\nSubject: {subject}\r\nDate: {date}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n",
         cfg.from
     );
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::io::{AsyncBufReadExt, BufReader};
     let stream = tokio::net::TcpStream::connect((cfg.host.as_str(), cfg.port))
         .await
         .map_err(|e| mail_err(format!("smtp connect failed: {e}")))?;
@@ -149,7 +149,7 @@ pub async fn notify_order(
     order_id: uuid::Uuid,
     notice: OrderNotice,
 ) {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+    use sea_orm::{EntityTrait, QuerySelect};
     let row: Option<(
         Option<i32>,
         String,

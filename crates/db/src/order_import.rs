@@ -19,7 +19,7 @@
 use chrono::Utc;
 use rust_decimal::Decimal;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use serde_json::json;
@@ -29,7 +29,7 @@ use crate::{
     catalog::{channel_info, checkout_pricing},
     entities::{
         account_address, discount_orderdiscount, order_order, order_orderevent, order_orderline,
-        product_productvariant, warehouse_stock,
+        warehouse_stock,
     },
     order_store::{create_line_row, variant_details, OrderHeader},
     DbError, Result,

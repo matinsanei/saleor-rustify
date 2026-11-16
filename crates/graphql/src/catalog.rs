@@ -2421,7 +2421,7 @@ async fn bulk_product_from(
     db: &sea_orm::DatabaseConnection,
     p: &gen::ProductBulkCreateInput,
 ) -> std::result::Result<saleor_rustify_db::catalog_writes::NewBulkProduct, String> {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
     let ptid = saleor_rustify_db::catalog::parse_gid(&p.product_type.0).unwrap_or(-1);
     if saleor_rustify_db::entities::product_producttype::Entity::find_by_id(ptid)
         .one(db)
@@ -2999,7 +2999,7 @@ pub struct ProductBulkPublishPayload {
 /// backend upstream (Django has no such op); survivors-commit, one error
 /// entry per missing product, `count` = listings flipped.
 async fn bulk_publish(
-    ctx: &Context<'_>,
+    _ctx: &Context<'_>,
     db: &sea_orm::DatabaseConnection,
     ids: &[ID],
     is_published: bool,

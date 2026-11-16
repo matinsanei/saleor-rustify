@@ -1472,7 +1472,7 @@ pub async fn outstanding(
     db: &impl sea_orm::ConnectionTrait,
     transaction_id: i32,
 ) -> Result<(Decimal, PspAction, String)> {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+    use sea_orm::{EntityTrait, QuerySelect};
     let item = payment_transactionitem::Entity::find_by_id(transaction_id)
         .one(db)
         .await?

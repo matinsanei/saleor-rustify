@@ -362,7 +362,7 @@ pub async fn dismiss_problems(
 ) -> Result<i32> {
     use chrono::Utc;
     let mut n = 0;
-    let mut mark = |row: app_appproblem::Model| async move {
+    let mark = |row: app_appproblem::Model| async move {
         let mut am: app_appproblem::ActiveModel = row.into();
         am.dismissed = Set(true);
         am.updated_at = Set(Utc::now().into());

@@ -18,7 +18,7 @@
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ConnectionTrait, DatabaseBackend, EntityTrait, Set, Statement,
+    ConnectionTrait, DatabaseBackend, EntityTrait, Set, Statement,
     TransactionTrait,
 };
 use uuid::Uuid;

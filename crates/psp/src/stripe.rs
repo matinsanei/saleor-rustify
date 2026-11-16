@@ -71,6 +71,7 @@ struct PaymentIntent {
 
 #[derive(Debug, Deserialize)]
 struct NextAction {
+    #[allow(dead_code)]
     #[serde(default, rename = "type")]
     kind: Option<String>,
     #[serde(default)]
@@ -369,6 +370,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    #[allow(dead_code)]
     struct Seen {
         method_path: String,
         idempotency_key: String,
