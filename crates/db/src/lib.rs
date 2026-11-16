@@ -110,7 +110,10 @@ pub async fn connect(database_url: &str) -> Result<DatabaseConnection> {
 }
 
 pub fn database_url() -> String {
-    std::env::var("RUSTIFY_DATABASE_URL").unwrap_or_else(|_| {
-        "postgres://saleor:saleor@localhost:5434/saleor".to_string()
-    })
+    std::env::var("RUSTIFY_DATABASE_URL")
+        .or_else(|_| std::env::var("DATABASE_URL"))
+        .or_else(|_| std::env::var("SALEOR_DATABASE_URL"))
+        .unwrap_or_else(|_| {
+            "postgres://saleor:saleor@localhost:5434/saleor".to_string()
+        })
 }
