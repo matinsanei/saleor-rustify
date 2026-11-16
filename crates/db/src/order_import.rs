@@ -202,6 +202,8 @@ pub async fn import_order(db: &sea_orm::DatabaseConnection, o: &ImportOrder, act
         shipping_price_gross_amount: Set(o.shipping_price),
         base_shipping_price_amount: Set(o.shipping_price),
         undiscounted_base_shipping_price_amount: Set(o.shipping_price),
+        base_subtotal_amount: Set(Decimal::ZERO),
+        base_total_amount: Set(Decimal::ZERO),
         shipping_method_name: Set(o.shipping_method_name.clone()),
         lines_count: Set(o.lines.len() as i32),
         metadata: Set(o.metadata.clone()),

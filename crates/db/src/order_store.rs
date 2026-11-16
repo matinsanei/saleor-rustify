@@ -96,6 +96,8 @@ pub async fn create_order_row(
         shipping_price_gross_amount: Set(Decimal::ZERO),
         base_shipping_price_amount: Set(Decimal::ZERO),
         undiscounted_base_shipping_price_amount: Set(Decimal::ZERO),
+        base_subtotal_amount: Set(total),
+        base_total_amount: Set(total),
         lines_count: Set(lines_count),
         metadata: Set(json!({})),
         private_metadata: Set(json!({})),
