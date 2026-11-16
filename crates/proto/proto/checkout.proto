@@ -12,6 +12,7 @@ message CheckoutLine {
   rustygod.common.Money total_price = 4;
   // Free promotion gift (T3): priced zero on the wire, stocked for real.
   bool is_gift = 5;
+  string id = 6;
 }
 
 message Checkout {
@@ -47,6 +48,25 @@ message AddLinesResponse {
   repeated rustygod.common.Error errors = 2;
 }
 
+message UpdateLineRequest {
+  string checkout_id = 1;
+  string variant_id = 2;
+  int32 quantity = 3;
+}
+message UpdateLineResponse {
+  Checkout checkout = 1;
+  repeated rustygod.common.Error errors = 2;
+}
+
+message DeleteLineRequest {
+  string checkout_id = 1;
+  string variant_id = 2;
+}
+message DeleteLineResponse {
+  Checkout checkout = 1;
+  repeated rustygod.common.Error errors = 2;
+}
+
 // Completes the checkout -> creates an order (saleor checkout_complete).
 message CompleteCheckoutRequest { string checkout_id = 1; }
 message CompleteCheckoutResponse {
@@ -71,6 +91,8 @@ service CheckoutService {
   rpc CreateCheckout(CreateCheckoutRequest) returns (CreateCheckoutResponse);
   rpc GetCheckout(GetCheckoutRequest) returns (GetCheckoutResponse);
   rpc AddLines(AddLinesRequest) returns (AddLinesResponse);
+  rpc UpdateLine(UpdateLineRequest) returns (UpdateLineResponse);
+  rpc DeleteLine(DeleteLineRequest) returns (DeleteLineResponse);
   rpc CompleteCheckout(CompleteCheckoutRequest) returns (CompleteCheckoutResponse);
   rpc ApplyVoucher(ApplyVoucherRequest) returns (ApplyVoucherResponse);
   rpc RefreshOrderPromotion(RefreshOrderPromotionRequest) returns (RefreshOrderPromotionResponse);

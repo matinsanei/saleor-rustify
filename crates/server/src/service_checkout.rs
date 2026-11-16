@@ -3,8 +3,9 @@ use saleor_rustify_db::{catalog, checkout_store};
 use saleor_rustify_proto::checkout::{
     checkout_service_server::CheckoutService, AddLinesRequest, AddLinesResponse,
     ApplyVoucherRequest, ApplyVoucherResponse, CompleteCheckoutRequest, CompleteCheckoutResponse,
-    RefreshOrderPromotionRequest, RefreshOrderPromotionResponse,
-    CreateCheckoutRequest, CreateCheckoutResponse, GetCheckoutRequest, GetCheckoutResponse,
+    CreateCheckoutRequest, CreateCheckoutResponse, DeleteLineRequest, DeleteLineResponse,
+    GetCheckoutRequest, GetCheckoutResponse, RefreshOrderPromotionRequest,
+    RefreshOrderPromotionResponse, UpdateLineRequest, UpdateLineResponse,
 };
 use sea_orm::DatabaseConnection;
 use tonic::{Request, Response, Status};
@@ -293,6 +294,163 @@ impl CheckoutService for CheckoutServiceImpl {
         }
         let proto = checkout.to_proto();
         Ok(Response::new(AddLinesResponse {
+            checkout: Some(proto),
+            errors: vec![],
+        }))
+    }
+
+    async fn update_line(
+        &self,
+        request: Request<UpdateLineRequest>,
+    ) -> Result<Response<UpdateLineResponse>, Status> {
+        let req = request.into_inner();
+        let Some(vid) = req.variant_id.parse::<i32>().ok() else {
+            return Ok(Response::new(UpdateLineResponse {
+                checkout: None,
+                errors: vec![Self::err("NOT_FOUND", "invalid variant_id".into())],
+            }));
+        };
+        if self.db.is_some() {
+            let db = self.db()?;
+            let Some(token) = parse_token(&req.checkout_id) else {
+                return Ok(Response::new(UpdateLineResponse {
+                    checkout: None,
+                    errors: vec![Self::err("NOT_FOUND", "checkout not found".into())],
+                }));
+            };
+            let Some((co, _)) = checkout_store::load_checkout(db, token)
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?
+            else {
+                return Ok(Response::new(UpdateLineResponse {
+                    checkout: None,
+                    errors: vec![Self::err("NOT_FOUND", "checkout not found".into())],
+                }));
+            };
+            let ch_slug = saleor_rustify_db::catalog::channel_slug_for_id(db, co.channel_id)
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?;
+            if let Err(e) = checkout_store::update_line_quantity_by_variant(
+                db,
+                token,
+                co.channel_id,
+                vid,
+                req.quantity,
+            )
+            .await
+            {
+                return Ok(Response::new(UpdateLineResponse {
+                    checkout: None,
+                    errors: vec![Self::err("VALIDATION", e.to_string())],
+                }));
+            }
+            let (co, lines) = checkout_store::load_checkout(db, token)
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?
+                .ok_or_else(|| Status::internal("checkout vanished mid-request"))?;
+            let proto = checkout_proto(&co, &lines, &ch_slug);
+            return Ok(Response::new(UpdateLineResponse {
+                checkout: Some(proto),
+                errors: vec![],
+            }));
+        }
+        // In-memory mode
+        let mut store = lock(&self.store)?;
+        let checkout = match store.checkouts.get_mut(&req.checkout_id) {
+            Some(c) => c,
+            None => {
+                return Ok(Response::new(UpdateLineResponse {
+                    checkout: None,
+                    errors: vec![Self::err("NOT_FOUND", "checkout not found".into())],
+                }))
+            }
+        };
+        if let Err(e) = checkout.update_line(&req.variant_id, req.quantity) {
+            return Ok(Response::new(UpdateLineResponse {
+                checkout: None,
+                errors: vec![Self::err("VALIDATION", e.to_string())],
+            }));
+        }
+        let proto = checkout.to_proto();
+        Ok(Response::new(UpdateLineResponse {
+            checkout: Some(proto),
+            errors: vec![],
+        }))
+    }
+
+    async fn delete_line(
+        &self,
+        request: Request<DeleteLineRequest>,
+    ) -> Result<Response<DeleteLineResponse>, Status> {
+        let req = request.into_inner();
+        let Some(vid) = req.variant_id.parse::<i32>().ok() else {
+            return Ok(Response::new(DeleteLineResponse {
+                checkout: None,
+                errors: vec![Self::err("NOT_FOUND", "invalid variant_id".into())],
+            }));
+        };
+        if self.db.is_some() {
+            let db = self.db()?;
+            let Some(token) = parse_token(&req.checkout_id) else {
+                return Ok(Response::new(DeleteLineResponse {
+                    checkout: None,
+                    errors: vec![Self::err("NOT_FOUND", "checkout not found".into())],
+                }));
+            };
+            let Some((co, _)) = checkout_store::load_checkout(db, token)
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?
+            else {
+                return Ok(Response::new(DeleteLineResponse {
+                    checkout: None,
+                    errors: vec![Self::err("NOT_FOUND", "checkout not found".into())],
+                }));
+            };
+            let ch_slug = saleor_rustify_db::catalog::channel_slug_for_id(db, co.channel_id)
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?;
+            if let Err(e) = checkout_store::delete_line_by_variant(
+                db,
+                token,
+                co.channel_id,
+                vid,
+            )
+            .await
+            {
+                return Ok(Response::new(DeleteLineResponse {
+                    checkout: None,
+                    errors: vec![Self::err("VALIDATION", e.to_string())],
+                }));
+            }
+            let (co, lines) = checkout_store::load_checkout(db, token)
+                .await
+                .map_err(|e| Status::internal(e.to_string()))?
+                .ok_or_else(|| Status::internal("checkout vanished mid-request"))?;
+            let proto = checkout_proto(&co, &lines, &ch_slug);
+            return Ok(Response::new(DeleteLineResponse {
+                checkout: Some(proto),
+                errors: vec![],
+            }));
+        }
+        // In-memory mode
+        let mut store = lock(&self.store)?;
+        let checkout = match store.checkouts.get_mut(&req.checkout_id) {
+            Some(c) => c,
+            None => {
+                return Ok(Response::new(DeleteLineResponse {
+                    checkout: None,
+                    errors: vec![Self::err("NOT_FOUND", "checkout not found".into())],
+                }))
+            }
+        };
+        if let Err(e) = checkout.delete_line(&req.variant_id) {
+            return Ok(Response::new(DeleteLineResponse {
+                checkout: None,
+                errors: vec![Self::err("VALIDATION", e.to_string())],
+            }));
+        }
+        let proto = checkout.to_proto();
+        Ok(Response::new(DeleteLineResponse {
             checkout: Some(proto),
             errors: vec![],
         }))

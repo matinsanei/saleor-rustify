@@ -810,6 +810,7 @@ pub fn to_domain(
             quantity: l.quantity,
             unit_price: Money::new(unit, l.currency.clone()),
             is_gift: l.is_gift,
+            id: Some(l.id.to_string()),
         });
     }
     out
@@ -855,6 +856,82 @@ pub async fn delete_line(
         .filter(checkout_checkoutline::Column::CheckoutId.eq(checkout_token))
         .exec(db)
         .await?;
+    Ok(())
+}
+
+/// Update a line's quantity by variant ID.
+/// If quantity <= 0, deletes the line.
+/// Atomically updates quantity, line totals, and recalculates all promotion discounts.
+pub async fn update_line_quantity_by_variant(
+    db: &DatabaseConnection,
+    checkout_token: Uuid,
+    channel_id: i32,
+    variant_id: i32,
+    quantity: i32,
+) -> Result<()> {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, Set, TransactionTrait};
+
+    if quantity <= 0 {
+        return delete_line_by_variant(db, checkout_token, channel_id, variant_id).await;
+    }
+
+    validate_quantity(quantity)?;
+    if let Err(inv) = validate_lines(db, channel_id, &[(variant_id, quantity)]).await {
+        return Err(DbError::SeaOrm(sea_orm::DbErr::Custom(inv.to_string())));
+    }
+
+    let txn = db.begin().await?;
+    let Some(line) = checkout_checkoutline::Entity::find()
+        .filter(checkout_checkoutline::Column::CheckoutId.eq(checkout_token))
+        .filter(checkout_checkoutline::Column::VariantId.eq(variant_id))
+        .filter(checkout_checkoutline::Column::IsGift.eq(false))
+        .one(&txn)
+        .await?
+    else {
+        return Err(DbError::CheckoutNotFound(format!("variant {variant_id}")));
+    };
+
+    let total = line.undiscounted_unit_price_amount * Decimal::from(quantity);
+    let mut am: checkout_checkoutline::ActiveModel = line.into();
+    am.quantity = Set(quantity);
+    am.total_price_net_amount = Set(total);
+    am.total_price_gross_amount = Set(total);
+    am.update(&txn).await?;
+
+    refresh_checkout_discounts_and_totals(&txn, checkout_token).await?;
+    txn.commit().await?;
+    Ok(())
+}
+
+/// Delete a line by variant ID.
+/// Automatically cleans up line discounts, deletes the row, and refreshes totals.
+pub async fn delete_line_by_variant(
+    db: &DatabaseConnection,
+    checkout_token: Uuid,
+    _channel_id: i32,
+    variant_id: i32,
+) -> Result<()> {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, TransactionTrait};
+
+    let txn = db.begin().await?;
+    let lines = checkout_checkoutline::Entity::find()
+        .filter(checkout_checkoutline::Column::CheckoutId.eq(checkout_token))
+        .filter(checkout_checkoutline::Column::VariantId.eq(variant_id))
+        .all(&txn)
+        .await?;
+
+    for l in lines {
+        crate::entities::discount_checkoutlinediscount::Entity::delete_many()
+            .filter(crate::entities::discount_checkoutlinediscount::Column::LineId.eq(l.id))
+            .exec(&txn)
+            .await?;
+        checkout_checkoutline::Entity::delete_by_id(l.id)
+            .exec(&txn)
+            .await?;
+    }
+
+    refresh_checkout_discounts_and_totals(&txn, checkout_token).await?;
+    txn.commit().await?;
     Ok(())
 }
 

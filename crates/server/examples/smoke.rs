@@ -56,6 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 unit_price: None,
                 total_price: None,
                 is_gift: false,
+                id: String::new(),
             }],
         })
         .await?

@@ -50,6 +50,7 @@ async fn complete_checkout_mints_matching_order() {
                 unit_price: None,
                 total_price: None,
                 is_gift: false,
+                id: String::new(),
             }],
         }))
         .await
@@ -108,6 +109,7 @@ async fn checkout_is_consumed_exactly_once() {
                 unit_price: None,
                 total_price: None,
                 is_gift: false,
+                id: String::new(),
             }],
         }))
         .await
@@ -157,6 +159,7 @@ async fn unknown_variant_is_rejected() {
                 unit_price: None,
                 total_price: None,
                 is_gift: false,
+                id: String::new(),
             }],
         }))
         .await
@@ -200,7 +203,8 @@ async fn orders_list_grows_with_completions() {
                     quantity: 1,
                     unit_price: None,
                     total_price: None,
-                is_gift: false,
+                    is_gift: false,
+                    id: String::new(),
                 }],
             }))
             .await

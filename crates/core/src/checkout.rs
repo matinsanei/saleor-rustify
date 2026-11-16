@@ -25,6 +25,8 @@ pub struct CheckoutLine {
     /// covering line discount). Defaults false for back-compat payloads.
     #[serde(default)]
     pub is_gift: bool,
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
 impl Checkout {
@@ -58,8 +60,28 @@ impl Checkout {
                 quantity,
                 unit_price,
                 is_gift: false,
+                id: None,
             }),
         }
+        Ok(())
+    }
+
+    pub fn update_line(&mut self, variant_id: &str, quantity: i32) -> Result<()> {
+        if quantity <= 0 {
+            self.lines.retain(|l| l.variant_id != variant_id);
+            return Ok(());
+        }
+        match self.lines.iter_mut().find(|l| l.variant_id == variant_id) {
+            Some(line) => {
+                line.quantity = quantity;
+                Ok(())
+            }
+            None => Err(DomainError::NotFound(format!("variant {variant_id}"))),
+        }
+    }
+
+    pub fn delete_line(&mut self, variant_id: &str) -> Result<()> {
+        self.lines.retain(|l| l.variant_id != variant_id);
         Ok(())
     }
 
@@ -100,6 +122,7 @@ impl Checkout {
                         .into(),
                     ),
                     is_gift: l.is_gift,
+                    id: l.id.clone().unwrap_or_default(),
                 })
                 .collect(),
             total: Some(total.into()),
