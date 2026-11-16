@@ -42,6 +42,7 @@ async fn fixture(db: &DatabaseConnection, event: &str, channels: Vec<String>) ->
         is_active: Set(true),
         secret_key: Set(Some("test-secret".into())),
         filterable_channel_slugs: Set(channels),
+        payload_generation: Set("deferred".into()),
         ..Default::default()
     }
     .insert(db)

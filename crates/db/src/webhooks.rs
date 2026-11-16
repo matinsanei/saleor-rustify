@@ -331,6 +331,7 @@ pub struct NewHook {
     pub secret_key: Option<String>,
     pub subscription_query: Option<String>,
     pub custom_headers: serde_json::Value,
+    pub payload_generation: Option<String>,
 }
 
 /// Create a webhook row + event links (Django `webhookCreate`).
@@ -353,6 +354,7 @@ pub async fn create_hook(db: &DatabaseConnection, h: &NewHook) -> Result<i32> {
         custom_headers: Set(Some(h.custom_headers.clone())),
         filterable_channel_slugs: Set(vec![]),
         identifier: Set(h.identifier.clone()),
+        payload_generation: Set(h.payload_generation.clone().unwrap_or_else(|| "deferred".to_string())),
         ..Default::default()
     }
     .insert(&txn)
@@ -379,6 +381,7 @@ pub struct HookPatch {
     pub secret_key: Option<Option<String>>,
     pub subscription_query: Option<Option<String>>,
     pub custom_headers: Option<serde_json::Value>,
+    pub payload_generation: Option<Option<String>>,
 }
 
 /// Update a webhook (Django `webhookUpdate`).
@@ -410,6 +413,9 @@ pub async fn update_hook(db: &DatabaseConnection, id: i32, p: &HookPatch) -> Res
     }
     if let Some(h) = p.custom_headers.clone() {
         am.custom_headers = Set(Some(h));
+    }
+    if let Some(pg) = p.payload_generation.clone() {
+        am.payload_generation = Set(pg.unwrap_or_else(|| "deferred".to_string()));
     }
     am.update(&txn).await?;
     if let Some(events) = p.events.clone() {

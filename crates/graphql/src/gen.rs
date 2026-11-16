@@ -10661,6 +10661,19 @@ pub enum WebhookEventTypeSyncEnum {
 
 
 #[derive(Enum, Clone, Copy, PartialEq, Eq, Debug)]
+#[graphql(name = "WebhookPayloadGenerationEnum")]
+pub enum WebhookPayloadGenerationEnum {
+
+    #[graphql(name = "DEFERRED")]
+    DEFERRED,
+
+    #[graphql(name = "IMMEDIATE")]
+    IMMEDIATE,
+
+}
+
+
+#[derive(Enum, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum WebhookSampleEventTypeEnum {
 
     #[graphql(name = "ACCOUNT_CONFIRMATION_REQUESTED")]
@@ -18315,6 +18328,9 @@ pub struct WebhookCreateInput {
     #[graphql(name = "customHeaders")]
     pub custom_headers: Option<GenJSONString>,
 
+    #[graphql(name = "payloadGeneration")]
+    pub payload_generation: Option<WebhookPayloadGenerationEnum>,
+
 }
 
 
@@ -18354,6 +18370,9 @@ pub struct WebhookUpdateInput {
 
     #[graphql(name = "customHeaders")]
     pub custom_headers: Option<GenJSONString>,
+
+    #[graphql(name = "payloadGeneration")]
+    pub payload_generation: Option<WebhookPayloadGenerationEnum>,
 
 }
 
@@ -28950,6 +28969,9 @@ pub struct Webhook {
 
     #[graphql(name = "customHeaders")]
     pub custom_headers: Option<GenJSONString>,
+
+    #[graphql(name = "payloadGeneration")]
+    pub payload_generation: Option<WebhookPayloadGenerationEnum>,
 
 }
 

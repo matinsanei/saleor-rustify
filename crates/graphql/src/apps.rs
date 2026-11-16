@@ -563,6 +563,10 @@ pub(crate) async fn assemble_webhook(db: &sea_orm::DatabaseConnection, hid: i32)
         secret_key: w.secret_key.clone(),
         subscription_query: w.subscription_query.clone(),
         custom_headers: w.custom_headers.clone().and_then(|v| v.as_str().map(|s| gen::GenJSONString(s.to_string()))),
+        payload_generation: match w.payload_generation.to_uppercase().as_str() {
+            "IMMEDIATE" => Some(gen::WebhookPayloadGenerationEnum::IMMEDIATE),
+            _ => Some(gen::WebhookPayloadGenerationEnum::DEFERRED),
+        },
     }))
 }
 
@@ -624,6 +628,7 @@ impl AppsMutation {
             secret_key: input.secret_key.clone(),
             subscription_query: input.query.clone(),
             custom_headers: headers,
+            payload_generation: input.payload_generation.map(|e| format!("{e:?}").to_lowercase()),
         }).await {
             Ok(id) => id,
             Err(e) => return Ok(err(e.to_string())),
@@ -653,6 +658,7 @@ impl AppsMutation {
             secret_key: input.secret_key.clone().map(Some),
             subscription_query: input.query.clone().map(Some),
             custom_headers: headers,
+            payload_generation: input.payload_generation.map(|e| Some(format!("{e:?}").to_lowercase())),
         }).await {
             return Ok(err(e.to_string()));
         }
