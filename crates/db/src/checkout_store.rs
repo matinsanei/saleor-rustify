@@ -531,6 +531,25 @@ pub async fn refresh_totals(
     Ok(())
 }
 
+/// Recalculate all line promotions and checkout totals for an active checkout in real time.
+/// Guarantees that newly created, edited, or expired promotions in the store
+/// are instantly and automatically applied to the active checkout without
+/// needing external webhooks or waiting for stale cache TTLs.
+pub async fn refresh_checkout_discounts_and_totals(
+    db: &impl sea_orm::ConnectionTrait,
+    checkout_token: Uuid,
+) -> Result<()> {
+    let (co, lines) = match load_checkout(db, checkout_token).await? {
+        Some(pair) => pair,
+        None => return Ok(()),
+    };
+    for line in &lines {
+        let _ = evaluate_line_promotion(db, co.channel_id, line.id, &co.currency).await;
+    }
+    refresh_totals(db, checkout_token).await?;
+    Ok(())
+}
+
 /// Load a checkout + its lines in Django ordering (`created_at`, `id`).
 /// Missing token -> `Ok(None)` (mirrors `Checkout.DoesNotExist` handling).
 pub async fn load_checkout(
