@@ -127,8 +127,10 @@ impl CheckoutService for CheckoutServiceImpl {
                     errors: vec![Self::err("NOT_FOUND", "checkout not found".into())],
                 }));
             };
-            // Channel slug is stored only by id; default-channel covers v1.
-            // (Multi-channel slug round-trip lands with the channel-cache milestone.)
+            // Automatically re-synchronize stale prices (e.g. cart opened after 1 month)
+            // and recalculate active promotions in real-time.
+            let _ = checkout_store::refresh_checkout_discounts_and_totals(db, token).await;
+
             match checkout_store::load_checkout(db, token)
                 .await
                 .map_err(|e| Status::internal(e.to_string()))?

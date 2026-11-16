@@ -535,6 +535,10 @@ pub async fn refresh_totals(
 /// Guarantees that newly created, edited, or expired promotions in the store
 /// are instantly and automatically applied to the active checkout without
 /// needing external webhooks or waiting for stale cache TTLs.
+///
+/// Also prevents stale prices (e.g. cart opened after 1 month):
+/// Dynamically re-synchronizes line prices against current channel catalog listings
+/// so no customer can checkout with an outdated, lower price.
 pub async fn refresh_checkout_discounts_and_totals(
     db: &impl sea_orm::ConnectionTrait,
     checkout_token: Uuid,
@@ -543,7 +547,26 @@ pub async fn refresh_checkout_discounts_and_totals(
         Some(pair) => pair,
         None => return Ok(()),
     };
+
+    // Stale price prevention (e.g. cart opened after 1 month):
+    // Re-synchronize line prices against current channel catalog listings
+    let ch_slug = crate::catalog::channel_slug_for_id(db, co.channel_id).await?;
+    let vids: Vec<i32> = lines.iter().map(|l| l.variant_id).collect();
+    let live_pricing = crate::catalog::checkout_pricing(db, &ch_slug, &vids).await?;
+
     for line in &lines {
+        if line.price_override.is_none() && !line.is_gift {
+            if let Some((live_unit, _)) = live_pricing.get(&line.variant_id) {
+                if live_unit.amount != line.undiscounted_unit_price_amount {
+                    let mut am: checkout_checkoutline::ActiveModel = line.clone().into();
+                    let new_total = live_unit.amount * Decimal::from(line.quantity);
+                    am.undiscounted_unit_price_amount = Set(live_unit.amount);
+                    am.total_price_net_amount = Set(new_total);
+                    am.total_price_gross_amount = Set(new_total);
+                    am.update(db).await?;
+                }
+            }
+        }
         let _ = evaluate_line_promotion(db, co.channel_id, line.id, &co.currency).await;
     }
     refresh_totals(db, checkout_token).await?;
