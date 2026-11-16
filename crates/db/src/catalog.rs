@@ -16,7 +16,7 @@ use saleor_rustify_core::{
     money::Money,
     product::{Category, Product, ProductVariant},
 };
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 
 use crate::{
     entities::{
@@ -45,16 +45,37 @@ async fn channel_id(db: &impl sea_orm::ConnectionTrait, slug: &str) -> Result<(i
 }
 
 /// Public channel resolution: (channel_id, currency_code).
+/// Resilient & dynamic:
+/// 1. If slug is non-empty, looks up by slug.
+/// 2. If not found or empty (e.g. no channel specified or legacy 'default-channel' not in this shop),
+///    dynamically queries the first active channel in the database.
 pub async fn channel_info(db: &impl sea_orm::ConnectionTrait, slug: &str) -> Result<(i32, String)> {
+    let trimmed = slug.trim();
+    if !trimmed.is_empty() {
+        if let Some(info) = channel_channel::Entity::find()
+            .select_only()
+            .column(channel_channel::Column::Id)
+            .column(channel_channel::Column::CurrencyCode)
+            .filter(channel_channel::Column::Slug.eq(trimmed))
+            .into_tuple::<(i32, String)>()
+            .one(db)
+            .await?
+        {
+            return Ok(info);
+        }
+    }
+
+    // Dynamic database fallback: pick the first active channel in the database!
     channel_channel::Entity::find()
         .select_only()
         .column(channel_channel::Column::Id)
         .column(channel_channel::Column::CurrencyCode)
-        .filter(channel_channel::Column::Slug.eq(slug))
+        .filter(channel_channel::Column::IsActive.eq(true))
+        .order_by_asc(channel_channel::Column::Id)
         .into_tuple::<(i32, String)>()
         .one(db)
         .await?
-        .ok_or_else(|| DbError::SeaOrm(sea_orm::DbErr::RecordNotFound(slug.to_string())))
+        .ok_or_else(|| DbError::SeaOrm(sea_orm::DbErr::RecordNotFound("no active channel found in database".to_string())))
 }
 
 /// Reverse lookup: slug for a channel id (slim select, no INTERVAL mistype).
@@ -62,10 +83,23 @@ pub async fn channel_slug_for_id(
     db: &impl sea_orm::ConnectionTrait,
     channel_id: i32,
 ) -> Result<String> {
-    channel_channel::Entity::find_by_id(channel_id)
+    if let Some(slug) = channel_channel::Entity::find_by_id(channel_id)
         .select_only()
         .column(channel_channel::Column::Slug)
-        .into_tuple()
+        .into_tuple::<String>()
+        .one(db)
+        .await?
+    {
+        return Ok(slug);
+    }
+
+    // Dynamic database fallback: pick the first active channel in the database!
+    channel_channel::Entity::find()
+        .select_only()
+        .column(channel_channel::Column::Slug)
+        .filter(channel_channel::Column::IsActive.eq(true))
+        .order_by_asc(channel_channel::Column::Id)
+        .into_tuple::<String>()
         .one(db)
         .await?
         .ok_or_else(|| DbError::SeaOrm(sea_orm::DbErr::RecordNotFound(channel_id.to_string())))
