@@ -68,6 +68,13 @@ fn checkout_proto(
     proto.total = Some(
         saleor_rustify_core::money::Money::new(co.total_gross_amount, co.currency.clone()).into(),
     );
+    proto.subtotal = Some(
+        saleor_rustify_core::money::Money::new(co.subtotal_gross_amount, co.currency.clone()).into(),
+    );
+    proto.discount = Some(
+        saleor_rustify_core::money::Money::new(co.discount_amount, co.currency.clone()).into(),
+    );
+    proto.voucher_code = co.voucher_code.clone().unwrap_or_default();
     proto
 }
 

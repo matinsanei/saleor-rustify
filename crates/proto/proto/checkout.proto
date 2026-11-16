@@ -22,6 +22,9 @@ message Checkout {
   repeated CheckoutLine lines = 4;
   rustygod.common.Money total = 5;
   string currency = 6;
+  rustygod.common.Money subtotal = 7;
+  rustygod.common.Money discount = 8;
+  string voucher_code = 9;
 }
 
 message CreateCheckoutRequest {

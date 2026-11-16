@@ -127,6 +127,9 @@ impl Checkout {
                 .collect(),
             total: Some(total.into()),
             currency: self.currency.clone(),
+            subtotal: None,
+            discount: None,
+            voucher_code: String::new(),
         }
     }
 }
