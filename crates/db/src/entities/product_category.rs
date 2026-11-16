@@ -28,6 +28,8 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub description_plaintext: String,
     pub updated_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(unique)]
+    pub external_reference: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

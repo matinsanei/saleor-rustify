@@ -22,6 +22,8 @@ pub struct Model {
     pub updated_at: DateTimeWithTimeZone,
     pub last_notification_scheduled_at: Option<DateTimeWithTimeZone>,
     pub r#type: String,
+    #[sea_orm(unique)]
+    pub external_reference: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

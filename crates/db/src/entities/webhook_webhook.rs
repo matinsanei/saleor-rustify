@@ -18,6 +18,7 @@ pub struct Model {
     pub custom_headers: Option<Json>,
     pub filterable_channel_slugs: Vec<String>,
     pub identifier: Option<String>,
+    pub payload_generation: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

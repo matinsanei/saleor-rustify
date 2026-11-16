@@ -89,6 +89,10 @@ pub struct Model {
     pub shipping_method_metadata: Option<Json>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub shipping_method_private_metadata: Option<Json>,
+    #[sea_orm(column_type = "Decimal(Some((20, 3)))")]
+    pub base_subtotal_amount: Decimal,
+    #[sea_orm(column_type = "Decimal(Some((20, 3)))")]
+    pub base_total_amount: Decimal,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

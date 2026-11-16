@@ -19,6 +19,7 @@ pub struct Model {
     pub discounted_price_amount: Option<Decimal>,
     #[sea_orm(column_type = "Decimal(Some((20, 3)))", nullable)]
     pub prior_price_amount: Option<Decimal>,
+    pub is_available_for_purchase: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -34,6 +34,7 @@ pub struct Model {
     pub uuid: Uuid,
     pub brand_logo_default: Option<String>,
     pub removed_at: Option<DateTimeWithTimeZone>,
+    pub deprecation_reason: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
