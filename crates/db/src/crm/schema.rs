@@ -10,7 +10,7 @@ pub const CRM_SCHEMA_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS crm_product_reviews (
     id UUID PRIMARY KEY,
     product_id INT NOT NULL,
-    user_id UUID,
+    user_id INT,
     user_email VARCHAR(255) NOT NULL,
     user_name VARCHAR(255) NOT NULL,
     rating SMALLINT NOT NULL CHECK (rating >= 1 AND rating <= 5),
@@ -34,7 +34,7 @@ CREATE INDEX IF NOT EXISTS idx_crm_reviews_user_id ON crm_product_reviews(user_i
 CREATE TABLE IF NOT EXISTS crm_wallets (
     id UUID PRIMARY KEY,
     user_id INT NOT NULL UNIQUE,
-    balance DECIMAL(15, 2) NOT NULL DEFAULT 0.00,
+    balance DECIMAL(15, 2) NOT NULL DEFAULT 0.00 CHECK (balance >= 0.00),
     currency VARCHAR(10) NOT NULL DEFAULT 'USD',
     is_frozen BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS crm_wallet_transactions (
 
 CREATE INDEX IF NOT EXISTS idx_crm_wallet_tx_wallet_id ON crm_wallet_transactions(wallet_id);
 CREATE INDEX IF NOT EXISTS idx_crm_wallet_tx_created ON crm_wallet_transactions(created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_wallet_tx_idempotency
+    ON crm_wallet_transactions(wallet_id, transaction_type, reference_id)
+    WHERE reference_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS crm_tickets (
     id UUID PRIMARY KEY,
