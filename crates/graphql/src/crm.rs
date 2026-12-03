@@ -451,44 +451,42 @@ pub struct ReplyTicketInput {
 // Helper functions for Auth & ID Resolution
 // ============================================================================
 
-fn resolve_crm_user_id(ctx: &Context<'_>, explicit_id: Option<&ID>) -> Result<Option<i32>> {
-    if let Some(id) = explicit_id {
-        if let Some(n) = saleor_rustify_db::catalog::parse_gid(&id.0) {
-            return Ok(Some(n));
-        }
-    }
-
+fn caller_claims(ctx: &Context<'_>) -> Option<saleor_rustify_core::auth::Claims> {
     let token = ctx
         .data_opt::<Bearer>()
         .map(|b| b.0.clone())
         .or_else(|| ctx.data_opt::<GqlContext>().and_then(|g| g.bearer.clone()));
 
-    if let Some(t) = token {
-        if let Some(n) = saleor_rustify_db::catalog::parse_gid(&t) {
-            return Ok(Some(n));
-        }
-        if let Ok(claims) = saleor_rustify_core::auth::decode(&t) {
-            if let Some(n) = saleor_rustify_db::catalog::parse_gid(&claims.user_id) {
-                return Ok(Some(n));
-            }
+    token.and_then(|t| saleor_rustify_core::auth::decode(&t).ok())
+}
+
+fn authenticated_caller(ctx: &Context<'_>) -> Result<Option<(i32, bool)>> {
+    if let Some(claims) = caller_claims(ctx) {
+        if let Some(uid) = saleor_rustify_db::catalog::parse_gid(&claims.user_id) {
+            return Ok(Some((uid, claims.is_staff)));
         }
     }
-
     Ok(None)
 }
 
-fn is_staff_caller(ctx: &Context<'_>) -> bool {
-    let token = ctx
-        .data_opt::<Bearer>()
-        .map(|b| b.0.clone())
-        .or_else(|| ctx.data_opt::<GqlContext>().and_then(|g| g.bearer.clone()));
+fn resolve_target_user_id(ctx: &Context<'_>, explicit_id: Option<&ID>) -> Result<i32> {
+    let (caller_uid, is_staff) = authenticated_caller(ctx)?
+        .ok_or_else(|| Error::new("authentication required"))?;
 
-    if let Some(t) = token {
-        if let Ok(claims) = saleor_rustify_core::auth::decode(&t) {
-            return claims.is_staff;
+    if let Some(id) = explicit_id {
+        let target_uid = saleor_rustify_db::catalog::parse_gid(&id.0)
+            .ok_or_else(|| Error::new("invalid user ID"))?;
+        if !is_staff && target_uid != caller_uid {
+            return Err(Error::new("permission denied"));
         }
+        return Ok(target_uid);
     }
-    false
+
+    Ok(caller_uid)
+}
+
+fn is_staff_caller(ctx: &Context<'_>) -> bool {
+    caller_claims(ctx).is_some_and(|c| c.is_staff)
 }
 
 // ============================================================================
@@ -500,7 +498,7 @@ pub struct CrmQuery;
 
 #[Object]
 impl CrmQuery {
-    /// Public query: list approved or filtered reviews for a product
+    /// Public query: list approved reviews for a product (staff may filter any status)
     async fn product_reviews(
         &self,
         ctx: &Context<'_>,
@@ -513,16 +511,20 @@ impl CrmQuery {
         let pid = saleor_rustify_db::catalog::parse_gid(&product_id.0)
             .ok_or_else(|| Error::new("invalid product ID"))?;
 
-        let status_filter = status.map(|s| {
-            let core_status: ReviewStatus = s.into();
-            core_status.as_str().to_string()
-        });
+        let status_filter = if is_staff_caller(ctx) {
+            status.map(|s| {
+                let core_status: ReviewStatus = s.into();
+                core_status.as_str().to_string()
+            })
+        } else {
+            Some("APPROVED".to_string())
+        };
 
         let rows = crm::list_product_reviews(
             db,
             pid,
             status_filter.as_deref().or(Some("APPROVED")),
-            limit.unwrap_or(20),
+            limit.unwrap_or(20).min(100),
             offset.unwrap_or(0),
         )
         .await
@@ -538,10 +540,7 @@ impl CrmQuery {
         user_id: Option<ID>,
     ) -> Result<Option<CustomerWallet>> {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
-        let uid = match resolve_crm_user_id(ctx, user_id.as_ref())? {
-            Some(u) => u,
-            None => return Ok(None),
-        };
+        let uid = resolve_target_user_id(ctx, user_id.as_ref())?;
 
         let wallet = crm::get_or_create_wallet(db, uid, "USD")
             .await
@@ -550,7 +549,7 @@ impl CrmQuery {
         Ok(Some(CustomerWallet::from(wallet)))
     }
 
-    /// Retrieve ledger transaction history for a wallet
+    /// Retrieve ledger transaction history for a wallet (owner or staff only)
     async fn wallet_transactions(
         &self,
         ctx: &Context<'_>,
@@ -559,13 +558,24 @@ impl CrmQuery {
         offset: Option<u64>,
     ) -> Result<Vec<WalletTransaction>> {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
+        let (caller_uid, is_staff) = authenticated_caller(ctx)?
+            .ok_or_else(|| Error::new("authentication required"))?;
         let wid = Uuid::parse_str(&wallet_id.0)
             .map_err(|_| Error::new("invalid wallet ID"))?;
+
+        if !is_staff {
+            let own_wallet = crm::get_or_create_wallet(db, caller_uid, "USD")
+                .await
+                .map_err(|e| Error::new(e.to_string()))?;
+            if own_wallet.id != wid {
+                return Err(Error::new("permission denied"));
+            }
+        }
 
         let rows = crm::list_wallet_transactions(
             db,
             wid,
-            limit.unwrap_or(50),
+            limit.unwrap_or(50).min(100),
             offset.unwrap_or(0),
         )
         .await
@@ -574,17 +584,14 @@ impl CrmQuery {
         Ok(rows.into_iter().map(WalletTransaction::from).collect())
     }
 
-    /// Retrieve all support tickets for current customer
+    /// Retrieve all support tickets for current customer (or target user for staff)
     async fn customer_tickets(
         &self,
         ctx: &Context<'_>,
         user_id: Option<ID>,
     ) -> Result<Vec<CustomerTicket>> {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
-        let uid = match resolve_crm_user_id(ctx, user_id.as_ref())? {
-            Some(u) => u,
-            None => return Ok(vec![]),
-        };
+        let uid = resolve_target_user_id(ctx, user_id.as_ref())?;
 
         let rows = crm::list_user_tickets(db, uid)
             .await
@@ -593,18 +600,25 @@ impl CrmQuery {
         Ok(rows.into_iter().map(CustomerTicket::from).collect())
     }
 
-    /// Retrieve full ticket details and conversation thread
+    /// Retrieve full ticket details and conversation thread (owner or staff only)
     async fn ticket_details(
         &self,
         ctx: &Context<'_>,
         ticket_id: ID,
     ) -> Result<Option<TicketDetailsResult>> {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
+        let (caller_uid, is_staff) = authenticated_caller(ctx)?
+            .ok_or_else(|| Error::new("authentication required"))?;
         let tid = Uuid::parse_str(&ticket_id.0)
             .map_err(|_| Error::new("invalid ticket ID"))?;
 
         match crm::get_ticket_with_messages(db, tid).await {
-            Ok(d) => Ok(Some(TicketDetailsResult::from(d))),
+            Ok(d) => {
+                if !is_staff && d.ticket.user_id != caller_uid {
+                    return Err(Error::new("permission denied"));
+                }
+                Ok(Some(TicketDetailsResult::from(d)))
+            }
             Err(e) => {
                 tracing::warn!("ticket not found: {e}");
                 Ok(None)
@@ -618,6 +632,7 @@ impl CrmQuery {
         ctx: &Context<'_>,
         user_id: ID,
     ) -> Result<Option<Customer360ProfileResult>> {
+        let _ = crate::account::require_perm(ctx, "manage_users").await?;
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
         let uid = saleor_rustify_db::catalog::parse_gid(&user_id.0)
             .ok_or_else(|| Error::new("invalid user ID"))?;
@@ -649,7 +664,7 @@ impl CrmMutation {
         let pid = saleor_rustify_db::catalog::parse_gid(&input.product_id.0)
             .ok_or_else(|| Error::new("invalid product ID"))?;
 
-        let uid = resolve_crm_user_id(ctx, None)?;
+        let uid = authenticated_caller(ctx)?.map(|(u, _)| u);
         let email = input.user_email.unwrap_or_else(|| "customer@example.com".to_string());
         let name = input.user_name.unwrap_or_else(|| "Customer".to_string());
 
@@ -680,6 +695,7 @@ impl CrmMutation {
         status: ReviewStatusEnum,
         admin_reply: Option<String>,
     ) -> Result<bool> {
+        let _ = crate::account::require_perm(ctx, "manage_products").await?;
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
         let rid = Uuid::parse_str(&review_id.0)
             .map_err(|_| Error::new("invalid review ID"))?;
@@ -701,6 +717,7 @@ impl CrmMutation {
         reference_id: Option<String>,
         description: String,
     ) -> Result<CustomerWallet> {
+        let _ = crate::account::require_perm(ctx, "manage_users").await?;
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
         let uid = saleor_rustify_db::catalog::parse_gid(&user_id.0)
             .ok_or_else(|| Error::new("invalid user ID"))?;
@@ -726,7 +743,7 @@ impl CrmMutation {
         input: CreateTicketInput,
     ) -> Result<CustomerTicket> {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
-        let uid = resolve_crm_user_id(ctx, None)?
+        let (uid, _) = authenticated_caller(ctx)?
             .ok_or_else(|| Error::new("authentication required to open ticket"))?;
 
         let order_uuid = input
@@ -752,20 +769,25 @@ impl CrmMutation {
         Ok(CustomerTicket::from(row))
     }
 
-    /// Reply to support ticket
+    /// Reply to support ticket (owner or staff only)
     async fn reply_support_ticket(
         &self,
         ctx: &Context<'_>,
         input: ReplyTicketInput,
     ) -> Result<TicketMessage> {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
-        let uid = resolve_crm_user_id(ctx, None)?
-            .unwrap_or(1); // default sender if internal staff/guest
+        let (uid, is_staff) = authenticated_caller(ctx)?
+            .ok_or_else(|| Error::new("authentication required"))?;
 
         let tid = Uuid::parse_str(&input.ticket_id.0)
             .map_err(|_| Error::new("invalid ticket ID"))?;
 
-        let is_staff = is_staff_caller(ctx);
+        let details = crm::get_ticket_with_messages(db, tid)
+            .await
+            .map_err(|e| Error::new(e.to_string()))?;
+        if !is_staff && details.ticket.user_id != uid {
+            return Err(Error::new("permission denied"));
+        }
 
         let msg_row = crm::reply_ticket(
             db,
@@ -781,7 +803,7 @@ impl CrmMutation {
         Ok(TicketMessage::from(msg_row))
     }
 
-    /// Update ticket status
+    /// Update ticket status (owner or staff only)
     async fn update_ticket_status(
         &self,
         ctx: &Context<'_>,
@@ -789,8 +811,17 @@ impl CrmMutation {
         status: TicketStatusEnum,
     ) -> Result<bool> {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
+        let (uid, is_staff) = authenticated_caller(ctx)?
+            .ok_or_else(|| Error::new("authentication required"))?;
         let tid = Uuid::parse_str(&ticket_id.0)
             .map_err(|_| Error::new("invalid ticket ID"))?;
+
+        let details = crm::get_ticket_with_messages(db, tid)
+            .await
+            .map_err(|e| Error::new(e.to_string()))?;
+        if !is_staff && details.ticket.user_id != uid {
+            return Err(Error::new("permission denied"));
+        }
 
         crm::update_ticket_status(db, tid, status.into())
             .await
