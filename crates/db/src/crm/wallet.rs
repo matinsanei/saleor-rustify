@@ -154,6 +154,16 @@ pub async fn transact_wallet(
     Ok(updated_wallet)
 }
 
+/// Retrieve a wallet by id (used for ownership checks on read paths).
+pub async fn get_wallet_by_id(
+    db: &DatabaseConnection,
+    wallet_id: Uuid,
+) -> Result<Option<WalletRow>> {
+    let sql = "SELECT * FROM crm_wallets WHERE id = $1";
+    let stmt = Statement::from_sql_and_values(DbBackend::Postgres, sql, [wallet_id.into()]);
+    Ok(WalletRow::find_by_statement(stmt).one(db).await?)
+}
+
 /// Retrieve wallet transaction history
 pub async fn list_wallet_transactions(
     db: &DatabaseConnection,

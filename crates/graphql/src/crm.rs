@@ -451,44 +451,50 @@ pub struct ReplyTicketInput {
 // Helper functions for Auth & ID Resolution
 // ============================================================================
 
-fn resolve_crm_user_id(ctx: &Context<'_>, explicit_id: Option<&ID>) -> Result<Option<i32>> {
-    if let Some(id) = explicit_id {
-        if let Some(n) = saleor_rustify_db::catalog::parse_gid(&id.0) {
-            return Ok(Some(n));
-        }
-    }
-
-    let token = ctx
-        .data_opt::<Bearer>()
+fn bearer_token(ctx: &Context<'_>) -> Option<String> {
+    ctx.data_opt::<Bearer>()
         .map(|b| b.0.clone())
-        .or_else(|| ctx.data_opt::<GqlContext>().and_then(|g| g.bearer.clone()));
+        .or_else(|| ctx.data_opt::<GqlContext>().and_then(|g| g.bearer.clone()))
+}
 
-    if let Some(t) = token {
-        if let Some(n) = saleor_rustify_db::catalog::parse_gid(&t) {
-            return Ok(Some(n));
-        }
-        if let Ok(claims) = saleor_rustify_core::auth::decode(&t) {
-            if let Some(n) = saleor_rustify_db::catalog::parse_gid(&claims.user_id) {
-                return Ok(Some(n));
-            }
-        }
-    }
-
-    Ok(None)
+/// Identity of the caller, derived exclusively from a verified JWT. Raw
+/// bearer values are never treated as user IDs: `parse_gid` accepts integers
+/// and base64 GIDs, so a fallback there would let `Bearer 7` impersonate user
+/// 7 on wallet/ticket reads.
+fn caller_user_id(ctx: &Context<'_>) -> Option<i32> {
+    let token = bearer_token(ctx)?;
+    let claims = saleor_rustify_core::auth::decode(&token).ok()?;
+    saleor_rustify_db::catalog::parse_gid(&claims.user_id)
 }
 
 fn is_staff_caller(ctx: &Context<'_>) -> bool {
-    let token = ctx
-        .data_opt::<Bearer>()
-        .map(|b| b.0.clone())
-        .or_else(|| ctx.data_opt::<GqlContext>().and_then(|g| g.bearer.clone()));
-
-    if let Some(t) = token {
+    if let Some(t) = bearer_token(ctx) {
         if let Ok(claims) = saleor_rustify_core::auth::decode(&t) {
             return claims.is_staff;
         }
     }
     false
+}
+
+/// Resolve which user's CRM data is being addressed. A caller may address
+/// themselves freely; addressing another user requires a staff token. This is
+/// the authorization gate for wallet, ticket and Customer 360 reads.
+fn resolve_crm_user_id(ctx: &Context<'_>, explicit_id: Option<&ID>) -> Result<Option<i32>> {
+    let caller_id = caller_user_id(ctx);
+    let is_staff = is_staff_caller(ctx);
+
+    match explicit_id {
+        Some(id) => {
+            let uid = saleor_rustify_db::catalog::parse_gid(&id.0)
+                .ok_or_else(|| Error::new("invalid user ID"))?;
+            if is_staff || caller_id == Some(uid) {
+                Ok(Some(uid))
+            } else {
+                Err(Error::new("forbidden: cannot access another customer's CRM data"))
+            }
+        }
+        None => Ok(caller_id),
+    }
 }
 
 // ============================================================================
@@ -513,15 +519,21 @@ impl CrmQuery {
         let pid = saleor_rustify_db::catalog::parse_gid(&product_id.0)
             .ok_or_else(|| Error::new("invalid product ID"))?;
 
-        let status_filter = status.map(|s| {
-            let core_status: ReviewStatus = s.into();
-            core_status.as_str().to_string()
-        });
+        // Only approved reviews are public. Every other status is a
+        // moderation view and requires staff permissions.
+        let status_filter = match status {
+            Some(s) if s != ReviewStatusEnum::Approved => {
+                crate::account::require_any_perm(ctx, &["manage_products", "manage_users"]).await?;
+                let core_status: ReviewStatus = s.into();
+                Some(core_status.as_str().to_string())
+            }
+            _ => Some("APPROVED".to_string()),
+        };
 
         let rows = crm::list_product_reviews(
             db,
             pid,
-            status_filter.as_deref().or(Some("APPROVED")),
+            status_filter.as_deref(),
             limit.unwrap_or(20),
             offset.unwrap_or(0),
         )
@@ -561,6 +573,15 @@ impl CrmQuery {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
         let wid = Uuid::parse_str(&wallet_id.0)
             .map_err(|_| Error::new("invalid wallet ID"))?;
+
+        let (caller_id, _) = crate::account::requester(ctx, db).await?;
+        let wallet = crm::get_wallet_by_id(db, wid)
+            .await
+            .map_err(|e| Error::new(e.to_string()))?
+            .ok_or_else(|| Error::new("wallet not found"))?;
+        if wallet.user_id != caller_id {
+            crate::account::require_any_perm(ctx, &["manage_users", "handle_payments"]).await?;
+        }
 
         let rows = crm::list_wallet_transactions(
             db,
@@ -603,8 +624,14 @@ impl CrmQuery {
         let tid = Uuid::parse_str(&ticket_id.0)
             .map_err(|_| Error::new("invalid ticket ID"))?;
 
+        let (caller_id, _) = crate::account::requester(ctx, db).await?;
         match crm::get_ticket_with_messages(db, tid).await {
-            Ok(d) => Ok(Some(TicketDetailsResult::from(d))),
+            Ok(d) => {
+                if d.ticket.user_id != caller_id {
+                    crate::account::require_any_perm(ctx, &["manage_users", "manage_orders"]).await?;
+                }
+                Ok(Some(TicketDetailsResult::from(d)))
+            }
             Err(e) => {
                 tracing::warn!("ticket not found: {e}");
                 Ok(None)
@@ -618,6 +645,7 @@ impl CrmQuery {
         ctx: &Context<'_>,
         user_id: ID,
     ) -> Result<Option<Customer360ProfileResult>> {
+        crate::account::require_any_perm(ctx, &["manage_users", "manage_orders"]).await?;
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
         let uid = saleor_rustify_db::catalog::parse_gid(&user_id.0)
             .ok_or_else(|| Error::new("invalid user ID"))?;
@@ -649,13 +677,14 @@ impl CrmMutation {
         let pid = saleor_rustify_db::catalog::parse_gid(&input.product_id.0)
             .ok_or_else(|| Error::new("invalid product ID"))?;
 
-        let uid = resolve_crm_user_id(ctx, None)?;
+        let uid = resolve_crm_user_id(ctx, None)?
+            .ok_or_else(|| Error::new("authentication required to submit a review"))?;
         let email = input.user_email.unwrap_or_else(|| "customer@example.com".to_string());
         let name = input.user_name.unwrap_or_else(|| "Customer".to_string());
 
         let submit_input = SubmitReviewInput {
             product_id: pid,
-            user_id: uid,
+            user_id: Some(uid),
             user_email: email,
             user_name: name,
             rating: input.rating as i16,
@@ -680,6 +709,7 @@ impl CrmMutation {
         status: ReviewStatusEnum,
         admin_reply: Option<String>,
     ) -> Result<bool> {
+        crate::account::require_any_perm(ctx, &["manage_products", "manage_users"]).await?;
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
         let rid = Uuid::parse_str(&review_id.0)
             .map_err(|_| Error::new("invalid review ID"))?;
@@ -701,6 +731,7 @@ impl CrmMutation {
         reference_id: Option<String>,
         description: String,
     ) -> Result<CustomerWallet> {
+        crate::account::require_any_perm(ctx, &["handle_payments", "manage_users"]).await?;
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
         let uid = saleor_rustify_db::catalog::parse_gid(&user_id.0)
             .ok_or_else(|| Error::new("invalid user ID"))?;
@@ -759,18 +790,25 @@ impl CrmMutation {
         input: ReplyTicketInput,
     ) -> Result<TicketMessage> {
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
-        let uid = resolve_crm_user_id(ctx, None)?
-            .unwrap_or(1); // default sender if internal staff/guest
+        let (caller_id, _) = crate::account::requester(ctx, db).await?;
 
         let tid = Uuid::parse_str(&input.ticket_id.0)
             .map_err(|_| Error::new("invalid ticket ID"))?;
 
-        let is_staff = is_staff_caller(ctx);
+        let details = crm::get_ticket_with_messages(db, tid)
+            .await
+            .map_err(|_| Error::new("ticket not found"))?;
+
+        let mut is_staff = is_staff_caller(ctx);
+        if !is_staff && details.ticket.user_id != caller_id {
+            crate::account::require_any_perm(ctx, &["manage_users", "manage_orders"]).await?;
+            is_staff = true;
+        }
 
         let msg_row = crm::reply_ticket(
             db,
             tid,
-            uid,
+            caller_id,
             is_staff,
             &input.message,
             input.attachments.unwrap_or_default(),
@@ -788,6 +826,7 @@ impl CrmMutation {
         ticket_id: ID,
         status: TicketStatusEnum,
     ) -> Result<bool> {
+        crate::account::require_any_perm(ctx, &["manage_users", "manage_orders"]).await?;
         let db = ctx.data::<GqlContext>()?.db().map_err(|e| Error::new(e.to_string()))?;
         let tid = Uuid::parse_str(&ticket_id.0)
             .map_err(|_| Error::new("invalid ticket ID"))?;
